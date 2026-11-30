@@ -77,7 +77,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             do { try await setup() } catch {
                 NSLog("Impostor lab failed: %@", String(describing: error))
-                if CommandLine.arguments.contains("--forest-snapshots") { exit(1) }
+                if CommandLine.arguments.contains("--forest-snapshots") || CommandLine.arguments.contains("--benchmark-landscape") { exit(1) }
                 NSApplication.shared.terminate(nil)
             }
         }
@@ -157,6 +157,17 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 benchmarkBatchSize = size
             }
         }
+        if args.contains("--benchmark-landscape") {
+            guard benchmarkMode == nil, !args.contains("--forest-snapshots") else {
+                throw NSError(domain: "Landscape benchmark conflicts with other benchmark or snapshot mode", code: 1)
+            }
+            if let text = option("--warmup"), let seconds = Double(text), (5...60).contains(seconds) {
+                benchmarkWarmup = seconds
+            }
+            if let text = option("--duration"), let seconds = Double(text), (5...60).contains(seconds) {
+                benchmarkDuration = seconds
+            }
+        }
         atlas = try JSONDecoder().decode(Atlas.self, from: Data(contentsOf: resource("manifest", "json")))
         cardMaterial = try impostorMaterial(colorURL: resource("atlas", "png"), maskURL: resource("opacity", "png"))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
@@ -223,7 +234,15 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         root.addChild(source)
         try updateView()
         if benchmarkMode != nil { try setupBenchmark(source: source, floor: floor) }
-        else if args.contains("--landscape") { showLandscape() }
+        else if args.contains("--landscape") || args.contains("--benchmark-landscape") {
+            showLandscape()
+            guard forestMode == "landscape" else { throw NSError(domain: "Landscape scene unavailable", code: 1) }
+            if let preset = option("--landscape-preset") {
+                guard ["ground", "overview"].contains(preset) else { throw NSError(domain: "Unknown landscape preset", code: 1) }
+                landscapeDistance = preset == "ground" ? 24 : 500
+                try updateView()
+            }
+        }
         if let output = option("--benchmark-snapshot") {
             guard benchmarkMode != nil else { throw NSError(domain: "Benchmark snapshot requires a benchmark", code: 1) }
             DispatchQueue.main.asyncAfter(deadline: .now() + benchmarkWarmup + 1) { [weak self] in
@@ -245,6 +264,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        if args.contains("--benchmark-landscape") { startLandscapeBenchmark(preset: option("--landscape-preset") ?? "default") }
         if let output = option("--forest-snapshots") {
             let mode = option("--snapshot-mode") ?? "gpu"
             guard ["source", "gpu", "occlusion", "detail", "reference", "empty", "landscape"].contains(mode), benchmarkMode == nil else {
@@ -385,7 +405,8 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             nearestView: CommandLine.arguments.contains("--nearest-view"),
             focusedView: CommandLine.arguments.contains("--focused-view"),
             alphaDither: CommandLine.arguments.contains("--alpha-dither"),
-            alphaBlend: CommandLine.arguments.contains("--alpha-blend"))
+            alphaBlend: CommandLine.arguments.contains("--alpha-blend"),
+            singleBillboard: CommandLine.arguments.contains("--single-billboard"))
         var mat = material
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: "--opacity-threshold") {
@@ -641,6 +662,33 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         }
     }
 
+    func startLandscapeBenchmark(preset: String) {
+        benchmarkMode = "landscape"
+        benchmarkActive = true
+        benchmarkCount = forestCount
+        benchmarkLayout = "terrain-\(preset)"
+        benchmarkEntities = landscapeParts
+        // Keep both variants actively rendering with the same almost-stationary camera.
+        let originalAngle = angle
+        let start = ProcessInfo.processInfo.systemUptime
+        benchmarkTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            self.angle = originalAngle + Float(sin(elapsed * 2 * .pi / 5)) * 0.0001
+            try? self.updateView()
+        }
+        benchmarkWatchdog = Timer.scheduledTimer(withTimeInterval: benchmarkWarmup + benchmarkDuration + 30, repeats: false) { [weak self] _ in
+            guard let self, self.benchmarkActive else { return }
+            self.emitBenchmark(["mode": "landscape", "error": "Insufficient SceneEvents.Update callbacks", "samples": self.benchmarkSamples.count])
+            NSApplication.shared.terminate(nil)
+        }
+        updateSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            let timestamp = ProcessInfo.processInfo.systemUptime
+            let delta = event.deltaTime
+            DispatchQueue.main.async { [weak self] in self?.recordFrame(timestamp: timestamp, delta: delta) }
+        }
+    }
+
     func setupBenchmark(source: Entity, floor: ModelEntity) throws {
         guard #available(macOS 26.0, *), let mode = benchmarkMode,
               let sourceEntity = source.children.first as? ModelEntity, let sourceModel = sourceEntity.model,
@@ -738,8 +786,13 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         benchmarkActive = false
         let sorted = benchmarkSamples.sorted()
         func percentile(_ p: Double) -> Double { sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * p))] }
-        let result: [String: Any] = ["mode": mode, "configuredInstances": benchmarkCount, "layout": benchmarkLayout,
-            "batchSize": benchmarkBatchSize, "configuredBatches": benchmarkEntities.count,
+        // Landscape uses spatial chunks of varying size, not benchmarkBatchSize.
+        let batchDescription: Any = mode == "landscape" ? "spatial-variable" : benchmarkBatchSize
+        let geometry = mode == "landscape" || mode == "gpu"
+            ? (CommandLine.arguments.contains("--single-billboard") ? "single" : "eight-strips") : mode
+        let result: [String: Any] = ["mode": mode, "geometry": geometry,
+            "seed": landscape?.seed ?? 0, "configuredInstances": benchmarkCount, "layout": benchmarkLayout,
+            "batchSize": batchDescription, "configuredBatches": benchmarkEntities.count,
             "samples": sorted.count, "warmupSeconds": benchmarkWarmup, "measurementSeconds": elapsed - benchmarkWarmup,
             "frameIntervalMsMedian": percentile(0.5), "frameIntervalMsP95": percentile(0.95),
             "frameIntervalMsMax": sorted.last!, "viewportPoints": [view.bounds.width, view.bounds.height],

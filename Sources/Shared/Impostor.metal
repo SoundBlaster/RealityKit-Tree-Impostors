@@ -146,7 +146,7 @@ inline void growVerticalBounds(texture2d<half> metadata, int2 tile, float weight
 }
 }
 
-inline void positionTree(realitykit::geometry_parameters params, int mode) {
+inline void positionTree(realitykit::geometry_parameters params, int mode, bool single = false) {
     using namespace impostor;
     float4 camera = params.uniforms().custom_parameter();
     float scale = abs(camera.w);
@@ -172,8 +172,8 @@ inline void positionTree(realitykit::geometry_parameters params, int mode) {
     growVerticalBounds(metadata, s.a, s.weights.x, cosine, bottom, top);
     growVerticalBounds(metadata, s.b, s.weights.y, cosine, bottom, top);
     growVerticalBounds(metadata, s.c, s.weights.z, cosine, bottom, top);
-    float y0 = bottom + float(band) * ((top - bottom) / 8.0);
-    float y1 = y0 + (top - bottom) / 8.0;
+    float y0 = single ? bottom : bottom + float(band) * ((top - bottom) / 8.0);
+    float y1 = single ? top : y0 + (top - bottom) / 8.0;
     float left = 1.0, rightEdge = -1.0;
     growBounds(metadata, s.a, s.weights.x, y0, y1, cosine, left, rightEdge);
     growBounds(metadata, s.b, s.weights.y, y0, y1, cosine, left, rightEdge);
@@ -198,6 +198,15 @@ void treeImpostorNearestGeometry(realitykit::geometry_parameters params) { posit
 
 [[visible]]
 void treeImpostorFocusedGeometry(realitykit::geometry_parameters params) { positionTree(params, 2); }
+
+// The comparison baseline covers the union of the same eight strip bounds
+// with one rectangle. It uses the identical atlas and surface shader.
+[[visible]]
+void treeImpostorSingleGeometry(realitykit::geometry_parameters params) { positionTree(params, 0, true); }
+[[visible]]
+void treeImpostorNearestSingleGeometry(realitykit::geometry_parameters params) { positionTree(params, 1, true); }
+[[visible]]
+void treeImpostorFocusedSingleGeometry(realitykit::geometry_parameters params) { positionTree(params, 2, true); }
 
 inline void shadeTree(realitykit::surface_parameters params, int depthIterations, int mode,
                       bool dither = false, bool softAlpha = false) {

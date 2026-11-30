@@ -45,7 +45,13 @@ impostors, split into spatial batches. Use **Closer**, **Farther**, **Overview**
 **Ground view**, **Rotate view**, and **Slow orbit** to inspect the scene. The
 landscape is a rendering demo, not a terrain LOD or benchmark. For repeatable
 variants pass `--landscape --landscape-count 50000 --landscape-seed 42` as
-launch arguments (the count is limited to 200,000).
+launch arguments (the count is limited to 200,000). Use `--single-billboard` to
+render each tree as one fitted rectangle instead of eight strips; both variants
+use the same atlas, surface shader, placement, and spatial chunks. For an
+instrumented comparison, use `--benchmark-landscape --landscape-preset
+ground` (or `overview`) and add `--single-billboard` for the rectangle. The
+reported SceneEvents.Update intervals include display synchronization and are
+not direct GPU timings or guaranteed presented-frame intervals.
 
 The **TreeImpostorIOS** target contains a separate touch-controlled iOS 26+
 probe; select three or 400 trees and drag to rotate. A Debug build has been
