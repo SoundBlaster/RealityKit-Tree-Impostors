@@ -14,6 +14,9 @@ a fixed, soft per-tree approximation in a terrain texture; it does not trace
 actual tree silhouettes, react to moving lights, or constitute a shadow map.
 These options are an appearance experiment and do not change the default bake
 or benchmark scene. They have their own loading, memory and GPU costs.
+In the live flythrough, broad bright bands are still visible on the terrain at
+some viewing angles; the fixed-camera checks do not establish temporal quality.
+Some tree roots also show dark flat artifacts with or without ground shadows.
 
 First prepare the two fixtures and the fir reference USDZ as described in the
 linked fixture notes. Then create separate lit atlases; paths must point outside
