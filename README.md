@@ -6,6 +6,22 @@ It bakes multiple views of a low-poly cypress into an atlas and uses a Metal
 that representation with the original instanced 3D mesh. It is a research
 prototype, not a production-ready LOD system.
 
+## 200,000 trees in RealityKit
+
+In a dense forest stress test on an **Apple M4 Pro**, the GPU impostor
+prototype rendered **200,000 trees** with median scene-update intervals of
+**25.03 / 25.02 ms** across two runs. At 100,000 trees, the corresponding
+intervals were **10.45 / 10.51 ms**, versus **57.31 / 56.87 ms** for the
+instanced source models.
+
+These are historical Debug measurements from the Zeusus pilot, before the
+current transparency fix, at a 1100×630-point window with scale 2. Update
+intervals are not GPU timings or guaranteed presented-frame intervals; source
+and impostor appearance differ. A separate visible 200,000-tree probe reported
+about **39 FPS** in RealityKit's diagnostic overlay, with another viewer briefly
+present during warmup. See [benchmark notes](docs/benchmarks.md) for conditions,
+limitations, and reproduction commands. iPhone performance has not been measured.
+
 ![Source cypress on the left, three-view GPU impostor on the right](docs/demo-comparison.jpg)
 
 The general technique is inspired by the public [octahedral impostor tutorial](https://kvyverse.com/octahedral-tree-impostors).
