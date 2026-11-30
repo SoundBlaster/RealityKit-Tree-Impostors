@@ -186,6 +186,65 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        if let output = option("--forest-snapshots") {
+            let mode = option("--snapshot-mode") ?? "gpu"
+            guard ["source", "gpu", "occlusion"].contains(mode), benchmarkMode == nil else {
+                throw NSError(domain: "Snapshots require source, gpu or occlusion mode without a benchmark", code: 1)
+            }
+            let steps: [Int]
+            if let rawStep = option("--snapshot-step") {
+                guard let step = Int(rawStep), (0..<16).contains(step) else {
+                    throw NSError(domain: "Forest snapshot step must be between 0 and 15", code: 1)
+                }
+                steps = [step]
+            } else {
+                steps = [0, 6, 7, 10, 14]
+            }
+            try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
+            if mode == "occlusion" { try showOcclusionProbe() }
+            else { showForest(mode: mode) }
+            guard forest != nil, forestMode == mode else {
+                throw NSError(domain: "Forest snapshot scene unavailable", code: 1)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
+                NSLog("Forest snapshot timed out")
+                exit(1)
+            }
+            captureForestSnapshots(directory: URL(fileURLWithPath: output, isDirectory: true), mode: mode, steps: steps, index: 0)
+        }
+    }
+
+    // Fixed camera poses make before/after renderer comparisons repeatable.
+    // Capture the RealityKit view itself rather than the desktop or app chrome.
+    func captureForestSnapshots(directory: URL, mode: String, steps: [Int], index: Int) {
+        guard index < steps.count else {
+            print("FOREST_SNAPSHOTS_COMPLETE \(directory.path)")
+            fflush(stdout)
+            NSApplication.shared.terminate(nil)
+            return
+        }
+        angle = 0.8 + Float(steps[index]) * .pi / 8
+        do { try updateView() } catch {
+            NSLog("Forest snapshot view failed: %@", String(describing: error))
+            exit(1)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            self.view.snapshot(saveToHDR: false) { image in
+                guard let image, let tiff = image.tiffRepresentation,
+                      let bitmap = NSBitmapImageRep(data: tiff),
+                      let png = bitmap.representation(using: .png, properties: [:]) else {
+                    NSLog("Forest snapshot returned no image")
+                    exit(1)
+                }
+                let destination = directory.appendingPathComponent("\(mode)-step-\(steps[index]).png")
+                do { try png.write(to: destination) } catch {
+                    NSLog("Forest snapshot write failed: %@", String(describing: error))
+                    exit(1)
+                }
+                self.captureForestSnapshots(directory: directory, mode: mode, steps: steps, index: index + 1)
+            }
+        }
     }
     @objc func rotate() {
         angle += .pi / 8
@@ -233,7 +292,8 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     func makeGPUCard() throws -> ModelEntity {
         let (entity, mat) = try GPUImpostor.make(scale: atlas.orthoScale,
-            atlasURL: resource("atlas", "png"), metadataURL: resource("metadata", "png"))
+            atlasURL: resource("atlas", "png"), metadataURL: resource("metadata", "png"),
+            writesDepth: !CommandLine.arguments.contains("--snapshot-no-depth-writes"))
         gpuMaterial = mat
         entity.position = [2.2, 0, 0]
         return entity
@@ -299,6 +359,32 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             status.stringValue = "Forest demo error: \(error)"
             NSLog("Forest demo failed: %@", String(describing: error))
         }
+    }
+
+    // Deliberately draw the back panel after the foreground impostor. If the
+    // impostor writes depth only for covered pixels, the panel is visible
+    // through its gaps but cannot paint over its leaves.
+    func showOcclusionProbe() throws {
+        let tree = try makeGPUCard()
+        tree.position = .zero
+        var panelMaterial = UnlitMaterial(color: .magenta)
+        panelMaterial.blending = .transparent(opacity: .init(floatLiteral: 1))
+        panelMaterial.writesDepth = false
+        let panel = ModelEntity(mesh: .generateBox(size: [5, 6, 0.05]), materials: [panelMaterial])
+        let group = ModelSortGroup()
+        let panelFirst = CommandLine.arguments.contains("--occlusion-panel-first")
+        tree.components.set(ModelSortGroupComponent(group: group, order: panelFirst ? 1 : 0))
+        panel.components.set(ModelSortGroupComponent(group: group, order: panelFirst ? 0 : 1))
+        originalTree?.isEnabled = false
+        comparisonFloor?.isEnabled = false
+        card?.removeFromParent()
+        gpuCard?.removeFromParent()
+        forest = tree
+        forestFloor = panel
+        forestMode = "occlusion"
+        root.addChild(tree)
+        if !CommandLine.arguments.contains("--occlusion-hide-panel") { root.addChild(panel) }
+        try updateView()
     }
     @objc func toggleOrbit() {
         guard benchmarkMode == nil else { return }
@@ -432,13 +518,21 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     func updateView() throws {
         if let forestMode {
-            let distance: Float = 80.75
+            let distance: Float = forestMode == "occlusion" ? 14 : 80.75
             let cameraPosition = SIMD3<Float>(sin(angle) * distance, 2.5 + distance * 0.77, cos(angle) * distance)
             camera.look(at: [0, 2.5, 0], from: cameraPosition, relativeTo: nil)
-            if forestMode == "gpu", var material = gpuMaterial {
+            if forestMode == "gpu" || forestMode == "occlusion", var material = gpuMaterial {
                 material.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
                 forest?.model?.materials = [material]
                 gpuMaterial = material
+            }
+            if forestMode == "occlusion", let panel = forestFloor {
+                let center = SIMD3<Float>(0, 2.5, 0)
+                // The billboard plane passes through the tree root and tilts
+                // toward the camera. Move the panel past that plane, not just
+                // one unit behind its mid-height point.
+                let backPosition = center - simd_normalize(cameraPosition - center) * 4
+                panel.look(at: cameraPosition, from: backPosition, relativeTo: nil)
             }
             status.stringValue = "\(forestMode == "gpu" ? "GPU impostor" : "Source") forest · 400 instances · rotate or orbit"
             return

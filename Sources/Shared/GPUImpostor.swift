@@ -6,7 +6,8 @@ import simd
 /// Shared experimental RealityKit/Metal asset constructor for macOS and iOS.
 /// It does not install a game LOD or own camera state.
 enum GPUImpostor {
-    static func make(scale: Float, atlasURL: URL, metadataURL: URL, bundle: Bundle = .main) throws -> (ModelEntity, CustomMaterial) {
+    static func make(scale: Float, atlasURL: URL, metadataURL: URL, bundle: Bundle = .main,
+                     writesDepth: Bool = true) throws -> (ModelEntity, CustomMaterial) {
         guard scale > 0, let device = MTLCreateSystemDefaultDevice() else {
             throw NSError(domain: "Invalid impostor scale or missing Metal device", code: 1)
         }
@@ -20,9 +21,7 @@ enum GPUImpostor {
         material.custom = .init(value: [0, 10, 14, scale], texture: .init(metadata))
         material.blending = .transparent(opacity: .init(floatLiteral: 1))
         material.opacityThreshold = 0.25
-        // Transparent parts of cards must not occlude other instances. This
-        // trades correct depth ordering between overlapping cards for the demo.
-        material.writesDepth = false
+        material.writesDepth = writesDepth
         material.faceCulling = .none
 
         // The geometry modifier overwrites positions. Conservative 3D bounds
