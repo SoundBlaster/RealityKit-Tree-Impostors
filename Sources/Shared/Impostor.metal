@@ -140,5 +140,8 @@ void treeImpostorSurface(realitykit::surface_parameters params) {
         result.a += alpha * weight;
     }
     params.surface().set_emissive_color(result.rgb / max(result.a, half(0.0001)));
-    params.surface().set_opacity(result.a);
+    // CustomMaterial exposes opacityThreshold to the shader but does not
+    // apply it automatically. Match RealityKit's documented cutout behavior.
+    const half cutoff = half(params.material_constants().opacity_threshold());
+    params.surface().set_opacity(result.a <= cutoff ? half(0) : half(1));
 }

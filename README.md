@@ -25,8 +25,9 @@ discussed techniques is not evidence of their internal implementation.
    **GPU blend** switches the right-hand tree to the three-view GPU shader.
 
 The **TreeImpostorIOS** target contains a separate touch-controlled iOS 26+
-probe; select three or 400 trees and drag to rotate. It has compiled for iOS,
-but its actual appearance and performance on an iPhone have not been validated.
+probe; select three or 400 trees and drag to rotate. A Debug build has been
+installed and launched on a physical iPhone Air; visual comparison and
+performance measurements on iPhone remain outstanding.
 Device signing requires your own development team in Xcode. The checked-in
 project was generated from `project.yml` with XcodeGen; XcodeGen is only needed
 to regenerate it after changing the project definition.
@@ -79,9 +80,14 @@ counts, and a count of submitted triangles does not prove a correct image.
 The atlas is unlit; the shader does not reconstruct depth, normals, dynamic
 lighting or shadows. It can show blur and ghosting. Atlas gutters, mip-safe
 padding, arbitrary instance rotation/scale, orthographic selection and LOD
-transitions are not verified. At extreme loads the source scene disappeared
+transitions are not verified. The GPU cards apply an alpha cutoff and disable
+depth writes to prevent transparent card areas from hiding other trees during
+rotation. As a result, overlapping cards may render in the wrong order and
+cannot provide depth occlusion for objects rendered later; this is a demo
+tradeoff, not a general solution for scene compositing. At extreme loads the
+source scene disappeared
 in one configuration despite reported submitted triangles. The prototype has
-not been integrated into a game or validated on an iPhone.
+not been integrated into a game or performance-tested on an iPhone.
 
 ## License
 
