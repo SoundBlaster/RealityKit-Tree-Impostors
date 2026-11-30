@@ -49,6 +49,7 @@ private final class KareliaController: ObservableObject {
     @Published var showAttribution = false
     @Published var recentLabel = "Составной слой; даты см. в источниках"
     @Published var selectedCandidate = ""
+    @Published var areaPercentages = [Double]()
     let view: ARView
     let anchor = AnchorEntity(world: .zero)
     let camera = PerspectiveCamera()
@@ -107,6 +108,7 @@ private final class KareliaController: ObservableObject {
         let displayField = try downsample(field)
         self.heightField = displayField
         self.landcover = cover
+        areaPercentages = cover.areaPercentages()
         candidates = try decoder.decode([Candidate].self,
             from: Data(contentsOf: asset("candidate-centers", "json", subdirectory: "Karelia")))
         let recent = try decoder.decode(RecentSources.self,
@@ -306,6 +308,36 @@ private struct KareliaRealityView: UIViewRepresentable {
 }
 #endif
 
+private struct LandcoverLegend: View {
+    let percentages: [Double]
+    let changesOnly: Bool
+    private let colors: [Color] = [.gray, Color(red: 48/255, green: 119/255, blue: 170/255),
+        Color(red: 43/255, green: 110/255, blue: 59/255),
+        Color(red: 135/255, green: 105/255, blue: 153/255),
+        Color(red: 184/255, green: 165/255, blue: 105/255),
+        Color(red: 244/255, green: 93/255, blue: 30/255),
+        Color(red: 240/255, green: 194/255, blue: 39/255)]
+    private let labels = ["Нет данных", "Вода", "Лес", "Заболочено", "Прочее", "Изменения 2025–26", "Отличие от 2021"]
+
+    var body: some View {
+        if percentages.count == 7 {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Доля всего участка · данные и оценки")
+                    .font(.caption2).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), alignment: .leading)], alignment: .leading, spacing: 4) {
+                    ForEach(changesOnly ? [5, 6, 0] : Array(0..<7), id: \.self) { index in
+                        HStack(spacing: 5) {
+                            Circle().fill(colors[index]).frame(width: 8, height: 8)
+                            Text(labels[index])
+                            Text(String(format: "%.2f%%", percentages[index])).monospacedDigit()
+                        }.font(.caption)
+                    }
+                }
+            }.padding(.horizontal, 12)
+        }
+    }
+}
+
 private struct KareliaContentView: View {
     @StateObject private var controller = KareliaController()
     var body: some View {
@@ -320,6 +352,9 @@ private struct KareliaContentView: View {
                 ? "Оранжевый — возможное изменение 2025–2026; жёлтый — отличие от 2021. Требуется проверка."
                 : "Спутниковый снимок: 28–29 августа 2026.")
                 .font(.caption).foregroundStyle(.secondary)
+            if controller.layerIndex == 2 || controller.layerIndex == 3 {
+                LandcoverLegend(percentages: controller.areaPercentages, changesOnly: controller.layerIndex == 2)
+            }
             if !controller.selectedCandidate.isEmpty {
                 Text(controller.selectedCandidate).font(.caption).textSelection(.enabled)
             }

@@ -54,4 +54,14 @@ struct KareliaLandcover {
         guard x.isFinite, z.isFinite, x >= 0, z >= 0, x < 1, z < 1 else { return 0 }
         return pixels[Int(z * Float(height)) * width + Int(x * Float(width))]
     }
+
+    /// Percentages of the complete equal-area raster, including unknown cells.
+    func areaPercentages() -> [Double] {
+        var counts = [Int](repeating: 0, count: 7)
+        for pixel in pixels {
+            let index = Int(pixel)
+            counts[index < counts.count ? index : 0] += 1
+        }
+        return counts.map { Double($0) * 100 / Double(pixels.count) }
+    }
 }

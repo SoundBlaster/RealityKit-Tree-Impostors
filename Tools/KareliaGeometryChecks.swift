@@ -18,6 +18,11 @@ import Foundation
         precondition(cover.value(east: -25, south: 25) == 5)
         precondition(cover.value(east: 25, south: 25) == 3)
         precondition(cover.value(east: 51, south: 0) == 0)
+        let shares = cover.areaPercentages()
+        precondition(shares.count == 7 && shares[1] == 25 && shares[2] == 25 && shares[3] == 25 && shares[5] == 25)
+        precondition(shares[0] == 0 && shares[4] == 0 && shares[6] == 0)
+        let unknown = try KareliaLandcover(extentMeters: 100, width: 2, height: 2, pixels: [0, 0, 2, 2])
+        precondition(unknown.areaPercentages()[0] == 50 && unknown.areaPercentages()[2] == 50)
         print("Karelia geometry: orientation, interpolation, edges and validation verified")
     }
 }

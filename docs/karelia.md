@@ -44,6 +44,11 @@ same physical length. The generated manifest records the actual bounds.
   projected pixel-centroid transformed to WGS84. The displayed coordinate is
   approximate; the approximate highlighted area is a count of 50 m cells, not
   a surveyed parcel boundary.
+- The coverage legend counts the actual raster cells and divides by all cells
+  in the projected 100 × 100 km square, including unknown cells. Its seven
+  classes are mutually exclusive; the two change categories are not counted
+  again as forest. Two decimal places prevent small categories rounding to zero;
+  they do not imply that the classification or area is that accurate.
 
 ## Sources and attribution
 
