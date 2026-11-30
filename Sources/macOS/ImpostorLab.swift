@@ -11,7 +11,7 @@ struct Atlas: Decodable {
         let row: Int, col: Int
         let direction: [Float], stripBoundsPixelsBottomUp: [[Int]?], rootUV: [Float]
     }
-    let grid: Int, tileSize: Int, orthoScale: Float, frames: [Frame]
+    let grid: Int, tileSize: Int, sourceTriangles: Int, orthoScale: Float, frames: [Frame]
 }
 struct Kit: Decodable {
     struct Sub: Decodable { let material, vertexStart, vertexCount, indexStart, indexCount: Int }
@@ -54,6 +54,8 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var benchmarkDuration: TimeInterval = 10
     var benchmarkLayout = "expanded"
     var benchmarkBatchSize = 16_384
+    var fixtureDirectory: URL?
+    var fixtureReference: URL?
 
     static func main() {
         let app = NSApplication.shared
@@ -65,12 +67,21 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         withExtendedLifetime(delegate) { app.run() }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        do { try setup() } catch {
-            NSLog("Impostor lab failed: %@", String(describing: error))
-            NSApplication.shared.terminate(nil)
+        Task { @MainActor in
+            do { try await setup() } catch {
+                NSLog("Impostor lab failed: %@", String(describing: error))
+                NSApplication.shared.terminate(nil)
+            }
         }
     }
     func resource(_ name: String, _ ext: String) throws -> URL {
+        if let fixtureDirectory, ["manifest", "atlas", "opacity", "metadata", "depth_atlas"].contains(name) {
+            let url = fixtureDirectory.appendingPathComponent("\(name).\(ext)")
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw NSError(domain: "ImpostorLab missing fixture \(url.path)", code: 1)
+            }
+            return url
+        }
         guard let url = Bundle.main.url(forResource: name, withExtension: ext) else {
             throw NSError(domain: "ImpostorLab missing \(name).\(ext)", code: 1)
         }
@@ -97,11 +108,19 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         if #available(macOS 15.0, *) { mat.faceCulling = .none }
         return mat
     }
-    func setup() throws {
+    @MainActor
+    func setup() async throws {
         let args = CommandLine.arguments
         func option(_ name: String) -> String? {
             guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
             return args[i + 1]
+        }
+        if let path = option("--fixture-dir") {
+            guard let reference = option("--fixture-reference") else {
+                throw NSError(domain: "Fixture requires --fixture-reference", code: 1)
+            }
+            fixtureDirectory = URL(fileURLWithPath: path, isDirectory: true)
+            fixtureReference = URL(fileURLWithPath: reference)
         }
         benchmarkMode = option("--benchmark")
         if let benchmarkMode {
@@ -178,7 +197,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         floor.position.y = -0.03
         root.addChild(floor)
         comparisonFloor = floor
-        let source = try sourceTree()
+        let source = try await sourceTree()
         originalTree = source
         source.position = [-2.2, 0, 0]
         root.addChild(source)
@@ -585,7 +604,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             gpuMaterial.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
             gpuCard.model?.materials = [gpuMaterial]
             if gpuCard.parent == nil { root.addChild(gpuCard) }
-            status.stringValue = gpuInstances ? "GPU instances: three blended trees" : "Left: original 90 tris · Right: GPU blend up to 16 tris"
+            status.stringValue = gpuInstances ? "GPU instances: three blended trees" : "Left: original \(atlas.sourceTriangles) tris · Right: GPU blend up to 16 tris"
             return
         }
         gpuCard?.removeFromParent()
@@ -620,9 +639,11 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         card?.removeFromParent()
         card = ModelEntity(mesh: try MeshResource.generate(from: [descriptor]), materials: [cardMaterial])
         root.addChild(card!)
-        status.stringValue = "Left: original 90 tris   ·   Right: atlas \(indices.count / 3) tris   ·   View \(row), \(col)"
+        status.stringValue = "Left: original \(atlas.sourceTriangles) tris   ·   Right: atlas \(indices.count / 3) tris   ·   View \(row), \(col)"
     }
-    func sourceTree() throws -> Entity {
+    @MainActor
+    func sourceTree() async throws -> Entity {
+        if let fixtureReference { return try await Entity(contentsOf: fixtureReference) }
         let kit = try JSONDecoder().decode(Kit.self, from: Data(contentsOf: resource("terrain_kit", "json")))
         let data = try Data(contentsOf: resource("terrain_kit", "bin"))
         let source = Entity()

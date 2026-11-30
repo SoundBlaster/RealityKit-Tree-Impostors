@@ -6,6 +6,11 @@ from the tree toward the camera, and texture U/V both increase from 0 to 1.
 import math
 
 
+def ground_center_offset(lower, upper):
+    """Translate a Z-up bounding box to the ground and center it horizontally."""
+    return (-(lower[0] + upper[0]) / 2, -(lower[1] + upper[1]) / 2, -lower[2])
+
+
 def reproject_depth(xy, view_direction, frame_direction, root_uv, sample_depth, iterations=2):
     """Project a view-plane ray into a baked frame using normalized depth.
 

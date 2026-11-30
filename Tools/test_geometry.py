@@ -1,11 +1,15 @@
 import math
 import unittest
 
-from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds, reproject_depth
+from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds, reproject_depth, ground_center_offset
 from build_metadata import metadata_rows
 
 
 class GeometryTests(unittest.TestCase):
+    def test_ground_center_offset_centers_the_footprint_and_places_base_at_zero(self):
+        offset = ground_center_offset((-1, -3, -0.2), (3, 1, 4.8))
+        self.assertEqual(offset, (-1, 1, 0.2))
+
     def test_reprojection_preserves_aligned_view(self):
         # A parallel view needs no parallax correction even for a deep point.
         uv = reproject_depth((0.2, 0.1), (0, 1, 0), (0, 1, 0),

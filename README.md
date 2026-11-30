@@ -89,6 +89,10 @@ are described in [the experiment notes](docs/depth-reprojection.md). It is
 disabled by default because its visual benefit and performance cost are not
 yet favourable in the tested dense scene.
 
+The separate [complex CC0 tree fixture](docs/rich-tree-fixture.md) can be
+downloaded and baked to investigate a more intricate canopy without adding its
+large source mesh to this repository.
+
 ## Performance and limitations
 
 The macOS demo accepts `--benchmark source|gpu --count N --layout fixed-area`
