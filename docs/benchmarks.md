@@ -155,3 +155,47 @@ Add `--single-billboard` for the rectangle. Run serially in ABBA order and keep
 the window visible; the executable prints measurement markers and a
 `BENCHMARK_JSON` object. [Apple's Metal HUD documentation](https://developer.apple.com/documentation/xcode/monitoring-your-metal-apps-graphics-performance)
 describes its logged frame intervals and GPU time.
+
+## Moving camera: 100k and 200k scaling (30 November 2026)
+
+The same fir fixture and 70-second flight were tested at 100,000 and 200,000
+configured trees. For each count, four serial runs used ABBA order (strips,
+single, single, strips), after eight seconds warmup, with scene and camera
+reset to the same seed and route phase. The extent stayed 420×420 units, so
+200k means twice the 100k density; this is an intentionally crowded stress
+case. RealityKit statistics and the Metal HUD were enabled in the visible
+1100×590-point window (scale 2), on the Apple M4 Pro, macOS 27.0, Debug.
+Thermal-state raw value was 0 at both ends of each run.
+
+| Count | Geometry | HUD FPS, two runs | Mean GPU time, ms | HUD coverage |
+| ---: | --- | --- | --- | --- |
+| 100k | single | 100.35 / 100.43 | 10.24 / 10.30 | 96.96% / 96.86% |
+| 100k | eight strips | 105.00 / 104.63 | 9.74 / 9.34 | 97.85% / 97.55% |
+| 200k | single | 69.21 / 69.20 | 17.15 / 17.09 | 97.84% / 97.80% |
+| 200k | eight strips | 72.64 / 72.84 | 15.84 / 15.90 | 97.52% / 97.47% |
+
+The user observed a billboard slowdown in flight. In these runs the observation
+is repeatable: strips show approximately 4–5 more presented frames per second
+on average. For the 100k route's first 10 seconds, single-card scene-update
+cadence was 93.5 / 93.9 per second versus 106.9 / 104.5 for strips; these are
+not displayed FPS. At 200k, the 50–60 second interval was the slowest in both
+single runs (59.7 / 59.8 scene updates/s versus 63.8 / 63.6 for strips).
+These phase-bin measurements locate slower intervals; they do not establish why
+those intervals are slower.
+
+HUD GPU time is whole-frame command-buffer time, not a per-pass overdraw or
+fragment invocation counter. The timings support an advantage for strips on
+this particular Mac, route and dense fir fixture; they do not independently
+prove the cause or predict iPhone performance. Coverage uses the same
+conservative edge-batch exclusion described above; small HUD frame-counter
+inconsistencies are retained as warnings in the [records](flight-scaling-results.json).
+The full unaltered logs remain external on TB5, with SHA-256 hashes in the
+records. Route-specific 10-second bins are also included.
+
+Separate static snapshots at 15 s and 55 s used the same 200k single-card
+scene, seed and route. At 55 s foliage visually covers almost the entire
+viewport, while at 15 s more ground and individual trunks remain visible.
+This observation is consistent with a larger amount of overlapping foliage
+at the slower part of the route; a GPU counter or frame capture is still
+needed to attribute the cost specifically to overdraw. Snapshot hashes are
+recorded alongside the benchmarks; the image files remain on TB5.
