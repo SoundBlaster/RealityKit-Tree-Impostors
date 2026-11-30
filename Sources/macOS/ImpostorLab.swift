@@ -534,6 +534,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         let texture = try TextureResource(image: image, options: .init(semantic: .color))
         var material = SimpleMaterial(color: .white, isMetallic: false)
         material.color = .init(tint: .white, texture: .init(texture))
+        material.roughness = 1
         return material
     }
 
