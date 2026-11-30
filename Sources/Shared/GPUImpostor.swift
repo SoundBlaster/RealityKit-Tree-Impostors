@@ -20,6 +20,9 @@ enum GPUImpostor {
         material.custom = .init(value: [0, 10, 14, scale], texture: .init(metadata))
         material.blending = .transparent(opacity: .init(floatLiteral: 1))
         material.opacityThreshold = 0.25
+        // Transparent parts of cards must not occlude other instances. This
+        // trades correct depth ordering between overlapping cards for the demo.
+        material.writesDepth = false
         material.faceCulling = .none
 
         // The geometry modifier overwrites positions. Conservative 3D bounds
