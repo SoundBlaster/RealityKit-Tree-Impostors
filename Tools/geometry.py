@@ -11,6 +11,15 @@ def ground_center_offset(lower, upper):
     return (-(lower[0] + upper[0]) / 2, -(lower[1] + upper[1]) / 2, -lower[2])
 
 
+def focused_weights(weights):
+    """Emphasize the strongest sample while retaining continuous transitions."""
+    squared = tuple(max(0.0, weight) ** 2 for weight in weights)
+    total = sum(squared)
+    if total <= 0:
+        raise ValueError('weights must include a positive value')
+    return tuple(weight / total for weight in squared)
+
+
 def reproject_depth(xy, view_direction, frame_direction, root_uv, sample_depth, iterations=2):
     """Project a view-plane ray into a baked frame using normalized depth.
 

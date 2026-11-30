@@ -66,3 +66,48 @@ production performance. If comparing silhouettes numerically, the existing
 `Tools/compare_silhouettes.py` is a coarse dark-pixel proxy affected by lighting
 and background; inspect the images and do not treat it as a ghosting metric.
 No benchmark of this fixture or physical iPhone validation was performed.
+
+### Higher resolution and forest diagnostics
+
+A second bake used 512×512 pixels per view, so its complete 8×8 atlas is
+4096×4096 rather than 2048×2048. All 64 frames passed the color and depth-mask
+checks, and the GPU strip-bounds check covered a 17×17 direction grid. This
+quadruples the number of atlas pixels; actual GPU memory depends on the loaded
+texture formats and mip allocation and has not been measured.
+
+The optional `--nearest-view` mode uses one nearest angular sample rather than
+blending three. In the observed close-up, it shows some branches more distinctly
+but still differs substantially from the source; a nearest sample can pop when
+the selected view changes. Static screenshots do not establish the extent of
+that temporal artifact. At steps 0, 6, 7, 10 and 14, the rough dark-pixel IoU
+against the reference was respectively 0.5713, 0.6431, 0.5574, 0.6061 and
+0.6779 (three-view blend, 256-pixel baseline: 0.5979, 0.6598, 0.5741, 0.6175,
+0.6983). This proxy is sensitive to the different fine-leaf coverage and does
+not measure perceived sharpness. [Example nearest-view capture](rich-tree/nearest-512-step-0.png).
+
+The GPU forest no longer depends on the source USD hierarchy: the observed
+macOS [GPU forest](rich-tree/gpu-forest-step-0.png) contains 400 impostors.
+The earlier instanced high-detail source produced a blank image even though the
+snapshot operation completed. The current [source forest](rich-tree/source-forest-step-0.png)
+uses 16 recursive source clones to preserve the imported hierarchy and
+materials. The counts, camera framing and submission methods differ, so these
+screenshots are not a performance comparison. The model is still unsuitable
+for an unqualified 400-instance high-detail preview.
+
+### Orbit transition experiment
+
+`--focused-view` squares and renormalizes the three blend weights. This
+emphasizes the dominant view while keeping the weights continuous across
+triangle boundaries. It is an experimental compromise: alpha cutouts, view
+blending and atlas resolution can still produce artifacts, and temporal
+stability is not guaranteed for every camera path. `--nearest-view` remains a
+diagnostic for the abrupt one-view method.
+
+One controlled test captured 16 frames with `--snapshot-dense`,
+`--snapshot-angle-start 0.845` and `--snapshot-angle-step 0.001`, crossing an
+observed nearest-view selection boundary. On that adjacent-frame pair, dark-mask
+symmetric difference divided by union was 0.4559 for nearest and 0.0150 for
+focused. The proxy also includes camera motion, rasterization, and alpha cutoff;
+it is not a perceptual rating or a guarantee for other viewpoints. The
+comparison uses `Tools/analyze_orbit_transition.py`; see
+[an example focused capture](rich-tree/focused-512-transition.png).

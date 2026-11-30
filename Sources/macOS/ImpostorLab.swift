@@ -33,9 +33,13 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var gpuMode = false
     var gpuInstances = false
     var snapshotReferenceOnly = false
+    var snapshotAngleStart: Float = 0.8
+    var snapshotAngleStep: Float = .pi / 8
     var forest: ModelEntity?
     var forestFloor: ModelEntity?
     var forestMode: String?
+    var forestCount = 0
+    var forestExtent: Float = 47.5
     var comparisonFloor: ModelEntity?
     var benchmarkEntities = [ModelEntity]()
     var originalTree: Entity?
@@ -70,6 +74,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             do { try await setup() } catch {
                 NSLog("Impostor lab failed: %@", String(describing: error))
+                if CommandLine.arguments.contains("--forest-snapshots") { exit(1) }
                 NSApplication.shared.terminate(nil)
             }
         }
@@ -171,7 +176,10 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         orbitButton.frame = NSRect(x: 780, y: 43, width: 145, height: 32)
         orbitButton.autoresizingMask = [.minXMargin]
         window.contentView?.addSubview(orbitButton)
-        let gpuButton = NSButton(title: "GPU blend", target: self, action: #selector(toggleGPU))
+        let viewLabel = args.contains("--focused-view") ? "GPU focused" :
+            (args.contains("--nearest-view") ? "GPU nearest" : "GPU blend")
+        let gpuButton = NSButton(title: viewLabel,
+                                 target: self, action: #selector(toggleGPU))
         gpuButton.frame = NSRect(x: 625, y: 43, width: 145, height: 32)
         gpuButton.autoresizingMask = [.minXMargin]
         window.contentView?.addSubview(gpuButton)
@@ -230,13 +238,27 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 throw NSError(domain: "Unsupported snapshot mode or active benchmark", code: 1)
             }
             let steps: [Int]
-            if let rawStep = option("--snapshot-step") {
+            if args.contains("--snapshot-dense") {
+                steps = Array(0..<16)
+            } else if let rawStep = option("--snapshot-step") {
                 guard let step = Int(rawStep), (0..<16).contains(step) else {
                     throw NSError(domain: "Forest snapshot step must be between 0 and 15", code: 1)
                 }
                 steps = [step]
             } else {
                 steps = [0, 6, 7, 10, 14]
+            }
+            if let raw = option("--snapshot-angle-start") {
+                guard let value = Float(raw), value.isFinite else {
+                    throw NSError(domain: "Invalid snapshot start angle", code: 1)
+                }
+                snapshotAngleStart = value
+            }
+            if let raw = option("--snapshot-angle-step") {
+                guard let value = Float(raw), value.isFinite, value > 0 else {
+                    throw NSError(domain: "Invalid snapshot angle step", code: 1)
+                }
+                snapshotAngleStep = value
             }
             try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
             if mode == "detail" {
@@ -272,7 +294,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             NSApplication.shared.terminate(nil)
             return
         }
-        angle = 0.8 + Float(steps[index]) * .pi / 8
+        angle = snapshotAngleStart + Float(steps[index]) * snapshotAngleStep
         do { try updateView() } catch {
             NSLog("Forest snapshot view failed: %@", String(describing: error))
             exit(1)
@@ -345,7 +367,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         let (entity, mat) = try GPUImpostor.make(scale: atlas.orthoScale,
             atlasURL: resource("atlas", "png"), metadataURL: resource("metadata", "png"),
             writesDepth: !CommandLine.arguments.contains("--snapshot-no-depth-writes"), depthURL: depthURL,
-            fastDepth: CommandLine.arguments.contains("--depth-fast"))
+            fastDepth: CommandLine.arguments.contains("--depth-fast"),
+            nearestView: CommandLine.arguments.contains("--nearest-view"),
+            focusedView: CommandLine.arguments.contains("--focused-view"))
         gpuMaterial = mat
         entity.position = [2.2, 0, 0]
         return entity
@@ -368,30 +392,61 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         guard benchmarkMode == nil else { return }
         guard #available(macOS 26.0, *) else { status.stringValue = "Forest mode requires macOS 26"; return }
         do {
-            guard let source = originalTree?.children.first as? ModelEntity, let sourceModel = source.model else {
-                throw NSError(domain: "Source tree model missing", code: 1)
-            }
-            let model: ModelComponent
+            var parts = [(ModelComponent, simd_float4x4)]()
             if mode == "gpu" {
                 let newCard = try makeGPUCard()
                 guard let gpuModel = newCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
-                model = gpuModel
-            } else { model = sourceModel }
-            let grid = 20, spacing: Float = 2.5
-            let extent = Float(grid - 1) * spacing, center = extent / 2
-            let data = try LowLevelInstanceData(instanceCount: grid * grid)
-            data.withMutableTransforms { buffer in
-                for i in 0..<(grid * grid) {
-                    var transform = matrix_identity_float4x4
-                    transform.columns.3 = [Float(i % grid) * spacing - center, 0,
-                                           Float(i / grid) * spacing - center, 1]
-                    buffer[i] = transform
+                parts.append((gpuModel, matrix_identity_float4x4))
+            } else {
+                guard let source = originalTree else { throw NSError(domain: "Source tree missing", code: 1) }
+                func collect(_ entity: Entity) {
+                    if let entity = entity as? ModelEntity, let model = entity.model {
+                        parts.append((model, entity.transformMatrix(relativeTo: source)))
+                    }
+                    for child in entity.children { collect(child) }
                 }
+                collect(source)
+                guard !parts.isEmpty else { throw NSError(domain: "Source tree model missing", code: 1) }
             }
-            let trees = ModelEntity(mesh: model.mesh, materials: model.materials)
-            let bound = center + 8
-            trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
-                bounds: BoundingBox(min: [-bound, -8, -bound], max: [bound, 12, bound])))
+            // The external high-detail source has over two million triangles.
+            // Limit this preview rather than submitting 800 million triangles.
+            let grid = mode == "source" && fixtureReference != nil ? 4 : 20
+            let spacing: Float = fixtureReference == nil ? 2.5 : 5
+            let extent = Float(grid - 1) * spacing, center = extent / 2
+            let trees: ModelEntity
+            if mode == "source", fixtureReference != nil, let source = originalTree {
+                // Keep the imported USD hierarchy and material bindings intact.
+                // LowLevelInstanceData produced an empty image for this mesh.
+                trees = ModelEntity()
+                for i in 0..<(grid * grid) {
+                    let clone = source.clone(recursive: true)
+                    clone.isEnabled = true
+                    clone.position = [Float(i % grid) * spacing - center, 0,
+                                      Float(i / grid) * spacing - center]
+                    trees.addChild(clone)
+                }
+            } else {
+                var forestParts = [ModelEntity]()
+                let bound = center + 8
+                for (model, localTransform) in parts {
+                    let data = try LowLevelInstanceData(instanceCount: grid * grid)
+                    data.withMutableTransforms { buffer in
+                        for i in 0..<(grid * grid) {
+                            var transform = matrix_identity_float4x4
+                            transform.columns.3 = [Float(i % grid) * spacing - center, 0,
+                                                   Float(i / grid) * spacing - center, 1]
+                            buffer[i] = simd_mul(transform, localTransform)
+                        }
+                    }
+                    let part = ModelEntity(mesh: model.mesh, materials: model.materials)
+                    part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
+                        bounds: BoundingBox(min: [-bound, -8, -bound], max: [bound, 12, bound])))
+                    forestParts.append(part)
+                }
+                guard let first = forestParts.first else { throw NSError(domain: "No forest parts", code: 1) }
+                trees = first
+                for part in forestParts.dropFirst() { trees.addChild(part) }
+            }
             let floor = ModelEntity(mesh: .generateBox(size: [extent + 8, 0.04, extent + 8]),
                 materials: [SimpleMaterial(color: .systemGreen, isMetallic: false)])
             floor.position.y = -0.03
@@ -404,6 +459,8 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             forest = trees
             forestFloor = floor
             forestMode = mode
+            forestCount = grid * grid
+            forestExtent = extent
             root.addChild(floor)
             root.addChild(trees)
             try updateView()
@@ -570,7 +627,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     func updateView() throws {
         if let forestMode {
-            let distance: Float = forestMode == "occlusion" ? 14 : 80.75
+            let distance: Float = forestMode == "occlusion" ? 14 : max(forestExtent * 1.7, 14)
             let cameraPosition = SIMD3<Float>(sin(angle) * distance, 2.5 + distance * 0.77, cos(angle) * distance)
             camera.look(at: [0, 2.5, 0], from: cameraPosition, relativeTo: nil)
             if forestMode == "gpu" || forestMode == "occlusion", var material = gpuMaterial {
@@ -586,7 +643,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 let backPosition = center - simd_normalize(cameraPosition - center) * 4
                 panel.look(at: cameraPosition, from: backPosition, relativeTo: nil)
             }
-            status.stringValue = "\(forestMode == "gpu" ? "GPU impostor" : "Source") forest · 400 instances · rotate or orbit"
+            status.stringValue = "\(forestMode == "gpu" ? "GPU impostor" : "Source") forest · \(forestCount) instances · rotate or orbit"
             return
         }
         let cameraPosition = SIMD3<Float>(sin(angle) * 14, 10, cos(angle) * 14)
@@ -604,7 +661,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             gpuMaterial.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
             gpuCard.model?.materials = [gpuMaterial]
             if gpuCard.parent == nil { root.addChild(gpuCard) }
-            status.stringValue = gpuInstances ? "GPU instances: three blended trees" : "Left: original \(atlas.sourceTriangles) tris · Right: GPU blend up to 16 tris"
+            let technique = CommandLine.arguments.contains("--focused-view") ? "focused" :
+                (CommandLine.arguments.contains("--nearest-view") ? "nearest" : "blend")
+            status.stringValue = gpuInstances ? "GPU instances: three trees" : "Left: original \(atlas.sourceTriangles) tris · Right: GPU \(technique) up to 16 tris"
             return
         }
         gpuCard?.removeFromParent()

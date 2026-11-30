@@ -1,11 +1,30 @@
 import math
 import unittest
 
-from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds, reproject_depth, ground_center_offset
+from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds, reproject_depth, ground_center_offset, focused_weights
 from build_metadata import metadata_rows
 
 
 class GeometryTests(unittest.TestCase):
+    def test_focused_weights_emphasize_nearest_without_a_boundary_jump(self):
+        focused = focused_weights((0.8, 0.2, 0.0))
+        self.assertGreater(focused[0], 0.8)
+        self.assertAlmostEqual(sum(focused), 1.0)
+        a = focused_weights((0.5 - 1e-7, 0.5 + 1e-7, 0.0))
+        b = focused_weights((0.5 + 1e-7, 0.5 - 1e-7, 0.0))
+        self.assertLess(max(abs(x - y) for x, y in zip(a, b)), 1e-5)
+        def aggregate(u, v):
+            frames = blend_frames(u, v, 8)
+            weights = focused_weights([frame[2] for frame in frames])
+            values = {}
+            for (x, y, _), weight in zip(frames, weights):
+                values[(x, y)] = values.get((x, y), 0) + weight
+            return values
+        left = aggregate((2.5 + 0.4) / 8, (3.5 + 0.6 - 1e-8) / 8)
+        right = aggregate((2.5 + 0.4) / 8, (3.5 + 0.6 + 1e-8) / 8)
+        for key in left.keys() | right.keys():
+            self.assertAlmostEqual(left.get(key, 0), right.get(key, 0), places=6)
+
     def test_ground_center_offset_centers_the_footprint_and_places_base_at_zero(self):
         offset = ground_center_offset((-1, -3, -0.2), (3, 1, 4.8))
         self.assertEqual(offset, (-1, 1, 0.2))

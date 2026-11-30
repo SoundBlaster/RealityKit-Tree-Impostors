@@ -82,7 +82,9 @@ PYTHONDONTWRITEBYTECODE=1 python3 Tools/build_metadata.py /path/to/output
 
 `Tools/verify_bake.py`, `verify_gpu_bounds.py`, and `analyze_transitions.py`
 run inside Blender on that output. The shader and metadata layout are currently
-specialized for an 8×8 atlas, 256-pixel tiles and eight strips.
+specialized for an 8×8 atlas and eight strips; the shader derives tile size
+from the texture. The bundled atlas uses 256-pixel tiles; the optional complex
+tree experiment also checks 512-pixel tiles.
 
 An optional macOS depth-reprojection research mode and its validation results
 are described in [the experiment notes](docs/depth-reprojection.md). It is

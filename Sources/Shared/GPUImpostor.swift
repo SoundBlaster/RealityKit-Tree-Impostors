@@ -8,15 +8,22 @@ import simd
 enum GPUImpostor {
     static func make(scale: Float, atlasURL: URL, metadataURL: URL, bundle: Bundle = .main,
                      writesDepth: Bool = true, depthURL: URL? = nil,
-                     fastDepth: Bool = false) throws -> (ModelEntity, CustomMaterial) {
+                     fastDepth: Bool = false, nearestView: Bool = false,
+                     focusedView: Bool = false) throws -> (ModelEntity, CustomMaterial) {
         guard scale > 0, let device = MTLCreateSystemDefaultDevice() else {
             throw NSError(domain: "Invalid impostor scale or missing Metal device", code: 1)
         }
         let library = try device.makeDefaultLibrary(bundle: bundle)
-        let surfaceName = depthURL == nil ? "treeImpostorSurface" :
-            (fastDepth ? "treeImpostorDepthFastSurface" : "treeImpostorDepthSurface")
+        guard !(nearestView && focusedView) else {
+            throw NSError(domain: "Conflicting impostor view modes", code: 1)
+        }
+        let prefix = focusedView ? "treeImpostorFocused" : (nearestView ? "treeImpostorNearest" : "treeImpostor")
+        let surfaceName = depthURL == nil ? "\(prefix)Surface" :
+            (fastDepth ? "\(prefix)DepthFastSurface" : "\(prefix)DepthSurface")
         let surface = CustomMaterial.SurfaceShader(named: surfaceName, in: library)
-        let geometry = CustomMaterial.GeometryModifier(named: "treeImpostorGeometry", in: library)
+        let geometry = CustomMaterial.GeometryModifier(
+            named: focusedView ? "treeImpostorFocusedGeometry" :
+                (nearestView ? "treeImpostorNearestGeometry" : "treeImpostorGeometry"), in: library)
         var material = try CustomMaterial(surfaceShader: surface, geometryModifier: geometry, lightingModel: .unlit)
         let atlas = try TextureResource.load(contentsOf: atlasURL, options: .init(semantic: .color))
         let metadata = try TextureResource.load(contentsOf: metadataURL, options: .init(semantic: .raw))

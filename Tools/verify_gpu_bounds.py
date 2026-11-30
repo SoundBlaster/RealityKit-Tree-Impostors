@@ -53,8 +53,8 @@ for v in np.linspace(0, 1, 17):
             bounds = [rows[index * 2][i][:2] for i in range(first, last + 1)
                       if rows[index * 2][i][0] <= rows[index * 2][i][1]]
             assert bounds, (index, band, 'missing bounds')
-            lo = min(x[0] / 255 - root[0] for x in bounds) - 1 / 256
-            hi = max(x[1] / 255 - root[0] for x in bounds) + 1 / 256
+            lo = min(x[0] / 255 - root[0] for x in bounds) - 1 / size
+            hi = max(x[1] / 255 - root[0] for x in bounds) + 1 / size
             assert np.all((px[active] >= lo) & (px[active] <= hi)), (index, band, 'clipped')
         checked += len(xs)
 print('GPU REPROJECTED BOUNDS VERIFIED 17x17 directions,', checked, 'pixels', flush=True)
