@@ -25,10 +25,13 @@ blender -b --python-exit-code 1 -P Tools/verify_bake.py -- "$FIXTURE/bake"
 blender -b --python-exit-code 1 -P Tools/verify_depth_bake.py -- "$FIXTURE/bake"
 ```
 
-The glTF bake centers the source's world-space bounding box horizontally and
-places its minimum Z on the ground. Its source color is emitted unlit, matching
-the existing cypress bake approach. The reference USDZ goes through the same
-normalization and material preparation. For a directly connected JPEG alpha
+The glTF bake places the authored ground pivot at world X/Y zero and the lowest
+bounds on Z=0. The capture orbit is centered on this pivot, not the center of
+an asymmetric crown; the capture radius still encloses the whole bounding box.
+If the authored origin is not the desired trunk pivot, pass the same
+`--pivot-xy X Y` (imported Blender world coordinates) to both bake and reference
+export. Their source color is emitted unlit, matching the existing cypress bake
+approach. For a directly connected JPEG alpha
 output, which is constant because JPEG has no alpha channel, the exporter uses
 opaque alpha instead. This is needed for the imported leaves to remain visible
 in the tested RealityKit renderer; it does not replace actual alpha textures.
@@ -46,6 +49,10 @@ fixture, camera steps and snapshot settings in all three modes:
 ```
 
 ## Observed macOS experiment
+
+The screenshots and measurements in the following two subsections were made
+before the ground-pivot correction; they illustrate the earlier fixture and
+are not evidence of the corrected anchor.
 
 On an Apple M4 Pro with macOS 27 and the Debug macOS target, the 64-view bake
 passed color-atlas verification and the depth coverage check (minimum mask IoU
@@ -93,6 +100,34 @@ uses 16 recursive source clones to preserve the imported hierarchy and
 materials. The counts, camera framing and submission methods differ, so these
 screenshots are not a performance comparison. The model is still unsuitable
 for an unqualified 400-instance high-detail preview.
+
+### Ground pivot diagnosis
+
+The initial fixture centered the crown bounds around the origin. Measuring the
+median X/Y coordinates of the lowest 3 cm of the `tree_small_02_trunk` material
+showed its base 0.786 m from that origin. With the authored pivot (0, 0), the
+same fixture-specific measurement is 0.0129 m from the origin, within the
+0.03 m check tolerance. The source tree is about 4.56 m tall. The check is a
+measurement of a modeled trunk cross-section, not a universal rule for choosing
+pivots in arbitrary imported trees. Reproduce it with:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 -P Tools/verify_ground_pivot.py -- \
+  --gltf "$FIXTURE/tree_small_02_1k.gltf" --material tree_small_02_trunk
+```
+
+Existing pre-correction baked atlases and USDZ files must be regenerated as a
+pair; this change does not modify the source model or the bundled cypress.
+
+The regenerated 512-pixel fixture exposed a separate high-elevation clipping
+case in the fixed-height strip plane. The GPU geometry now expands its vertical
+range to conservatively include the selected atlas tiles. With the corrected
+fixture, the CPU model of the shader checked 11,601,953 covered pixels over a
+17×17 direction grid and mesh extents over a 129×129 grid. The bundled cypress
+metadata was also checked over a 129×129 grid for those mesh extents. These are
+sampled mathematical checks, not proof for every possible imported asset or a
+performance measurement. A larger conservative RealityKit mesh bound may
+reduce culling efficiency; its effect has not been benchmarked.
 
 ### Orbit transition experiment
 

@@ -11,12 +11,14 @@ from bake import gltf_source
 parser = argparse.ArgumentParser()
 parser.add_argument('--gltf', required=True)
 parser.add_argument('--out', required=True)
+parser.add_argument('--pivot-xy', type=float, nargs=2, default=(0.0, 0.0), metavar=('X', 'Y'),
+                    help='glTF ground pivot in imported Blender world coordinates')
 args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
 if not args.out.lower().endswith('.usdz'):
     raise ValueError('reference output must be a USDZ file')
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
-objects, _, triangles = gltf_source(args.gltf)
+objects, _, triangles = gltf_source(args.gltf, args.pivot_xy)
 for obj in objects:
     for slot in obj.material_slots:
         material = slot.material

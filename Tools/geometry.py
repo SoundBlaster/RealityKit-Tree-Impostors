@@ -11,6 +11,34 @@ def ground_center_offset(lower, upper):
     return (-(lower[0] + upper[0]) / 2, -(lower[1] + upper[1]) / 2, -lower[2])
 
 
+def ground_pivot_offset(lower_z, pivot_xy):
+    """Place an authored horizontal pivot at the origin and the bounds on Z=0."""
+    if len(pivot_xy) != 2 or not all(math.isfinite(x) for x in (lower_z, *pivot_xy)):
+        raise ValueError('ground and pivot coordinates must be finite')
+    return (-pivot_xy[0], -pivot_xy[1], -lower_z)
+
+
+def anchor_camera_frame(lower, upper):
+    """Center the capture orbit on the grounded pivot, enclosing every corner."""
+    center = (0, 0, (lower[2] + upper[2]) / 2)
+    radius = math.sqrt(max(abs(lower[0]), abs(upper[0])) ** 2 +
+                       max(abs(lower[1]), abs(upper[1])) ** 2 +
+                       ((upper[2] - lower[2]) / 2) ** 2)
+    return center, radius
+
+
+def plane_vertical_bounds(frames, cosine):
+    """Conservatively cover the selected atlas tiles after elevation reprojection."""
+    bottom, top = -0.5, 1.0
+    for root_y, frame_cosine, weight in frames:
+        if weight <= 0.00001:
+            continue
+        ratio = max(frame_cosine / cosine, 0.00001)
+        bottom = min(bottom, -root_y / ratio)
+        top = max(top, (1.0 - root_y) / ratio)
+    return bottom, top
+
+
 def focused_weights(weights):
     """Emphasize the strongest sample while retaining continuous transitions."""
     squared = tuple(max(0.0, weight) ** 2 for weight in weights)

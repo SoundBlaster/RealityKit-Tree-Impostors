@@ -135,6 +135,15 @@ inline void growBounds(texture2d<half> metadata, int2 tile, float weight,
         }
     }
 }
+
+inline void growVerticalBounds(texture2d<half> metadata, int2 tile, float weight,
+                               float cosine, thread float &bottom, thread float &top) {
+    if (weight <= 0.00001) return;
+    float ratio = max(frameCos(metadata, tile) / cosine, 0.00001);
+    float rootY = root(metadata, tile).y;
+    bottom = min(bottom, -rootY / ratio);
+    top = max(top, (1.0 - rootY) / ratio);
+}
 }
 
 inline void positionTree(realitykit::geometry_parameters params, int mode) {
@@ -158,10 +167,14 @@ inline void positionTree(realitykit::geometry_parameters params, int mode) {
     float2 identity = params.geometry().uv0();
     int band = clamp(int(round(identity.y)), 0, 7);
     int corner = clamp(int(round(identity.x)), 0, 3);
-    float y0 = planeBottom + float(band) * (planeHeight / 8.0);
-    float y1 = y0 + planeHeight / 8.0;
-    float left = 1.0, rightEdge = -1.0;
     float cosine = viewCos(encoded);
+    float bottom = planeBottom, top = planeBottom + planeHeight;
+    growVerticalBounds(metadata, s.a, s.weights.x, cosine, bottom, top);
+    growVerticalBounds(metadata, s.b, s.weights.y, cosine, bottom, top);
+    growVerticalBounds(metadata, s.c, s.weights.z, cosine, bottom, top);
+    float y0 = bottom + float(band) * ((top - bottom) / 8.0);
+    float y1 = y0 + (top - bottom) / 8.0;
+    float left = 1.0, rightEdge = -1.0;
     growBounds(metadata, s.a, s.weights.x, y0, y1, cosine, left, rightEdge);
     growBounds(metadata, s.b, s.weights.y, y0, y1, cosine, left, rightEdge);
     growBounds(metadata, s.c, s.weights.z, y0, y1, cosine, left, rightEdge);

@@ -1,11 +1,32 @@
 import math
 import unittest
 
-from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds, reproject_depth, ground_center_offset, focused_weights
+from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds, reproject_depth, ground_center_offset, focused_weights, ground_pivot_offset, anchor_camera_frame, plane_vertical_bounds
 from build_metadata import metadata_rows
 
 
 class GeometryTests(unittest.TestCase):
+    def test_plane_covers_reprojected_tiles_at_high_elevation(self):
+        root, frame_cos, view_cos = 0.46, 0.141, 0.316
+        bottom, top = plane_vertical_bounds([(root, frame_cos, 1.0)], view_cos)
+        self.assertLessEqual(bottom * frame_cos / view_cos + root, 0)
+        self.assertGreaterEqual(top * frame_cos / view_cos + root, 1)
+        self.assertLess(bottom, -0.5)
+        self.assertGreater(top, 1.0)
+
+    def test_bake_axis_stays_over_the_declared_trunk_base_for_asymmetric_crown(self):
+        # Root at (3, -1) is not the center of the [-1, 4] x [-2, 1] crown.
+        offset = ground_pivot_offset(-0.2, (3, -1))
+        self.assertEqual(offset, (-3, 1, 0.2))
+        lower, upper = (-4, -1, 0), (1, 2, 6)
+        center, radius = anchor_camera_frame(lower, upper)
+        self.assertEqual(center, (0, 0, 3))
+        self.assertAlmostEqual(radius, math.sqrt(29))
+        for x in (lower[0], upper[0]):
+            for y in (lower[1], upper[1]):
+                for z in (lower[2], upper[2]):
+                    self.assertLessEqual(math.dist((x, y, z), center), radius + 1e-9)
+
     def test_focused_weights_emphasize_nearest_without_a_boundary_jump(self):
         focused = focused_weights((0.8, 0.2, 0.0))
         self.assertGreater(focused[0], 0.8)

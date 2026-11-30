@@ -14,10 +14,10 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from geometry import uv_to_direction, strip_bounds, ground_center_offset
+from geometry import uv_to_direction, strip_bounds, ground_pivot_offset, anchor_camera_frame
 
 
-def gltf_source(path):
+def gltf_source(path, pivot_xy=(0.0, 0.0)):
     """Import a multi-material glTF fixture without changing its source files."""
     bpy.ops.import_scene.gltf(filepath=os.path.abspath(path))
     objects = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
@@ -27,7 +27,7 @@ def gltf_source(path):
     corners = [obj.matrix_world @ Vector(corner) for obj in objects for corner in obj.bound_box]
     lower = tuple(min(v[i] for v in corners) for i in range(3))
     upper = tuple(max(v[i] for v in corners) for i in range(3))
-    offset = Vector(ground_center_offset(lower, upper))
+    offset = Vector(ground_pivot_offset(lower[2], pivot_xy))
     roots = set()
     for obj in objects:
         root = obj
@@ -66,6 +66,8 @@ def main():
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument('--kit')
     source.add_argument('--gltf', help='glTF 2.0 tree fixture; its dependent files must be present')
+    parser.add_argument('--pivot-xy', type=float, nargs=2, default=(0.0, 0.0), metavar=('X', 'Y'),
+                        help='glTF ground pivot in imported Blender world coordinates (default: authored origin)')
     parser.add_argument('--out', required=True)
     parser.add_argument('--part', default='Terrain_Card_Pawcypress_A')
     parser.add_argument('--grid', type=int, default=8)
@@ -78,7 +80,7 @@ def main():
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     if args.gltf:
-        objects, all_positions, source_triangles = gltf_source(args.gltf)
+        objects, all_positions, source_triangles = gltf_source(args.gltf, args.pivot_xy)
     else:
         with open(os.path.join(args.kit, 'terrain_kit.json')) as f:
             kit = json.load(f)
@@ -129,8 +131,12 @@ def main():
                                    for s in kit['parts'][args.part]])
         source_triangles = sum(s['indexCount'] for s in kit['parts'][args.part]) // 3
     lower, upper = all_positions.min(axis=0), all_positions.max(axis=0)
-    center = Vector(((lower[0] + upper[0]) / 2, (lower[1] + upper[1]) / 2, (lower[2] + upper[2]) / 2))
-    radius = max((Vector(tuple(v)) - center).length for v in all_positions)
+    if args.gltf:
+        anchored_center, radius = anchor_camera_frame(lower, upper)
+        center = Vector(anchored_center)
+    else:
+        center = Vector(((lower[0] + upper[0]) / 2, (lower[1] + upper[1]) / 2, (lower[2] + upper[2]) / 2))
+        radius = max((Vector(tuple(v)) - center).length for v in all_positions)
     scale = radius * 2.15
     depth_materials = []
     if args.depth:
@@ -243,10 +249,14 @@ def main():
     mask_image.filepath_raw = os.path.join(args.out, 'opacity.png')
     mask_image.file_format = 'PNG'
     mask_image.save()
+    manifest = {'part': os.path.basename(args.gltf) if args.gltf else args.part,
+                'grid': args.grid, 'tileSize': args.size, 'frameOrigin': 'bottom-left',
+                'orthoScale': scale, 'centerHeight': center.z, 'frames': frames,
+                'sourceTriangles': source_triangles}
+    if args.gltf:
+        manifest['sourcePivotXY'] = list(args.pivot_xy)
     with open(os.path.join(args.out, 'manifest.json'), 'w') as f:
-        json.dump({'part': os.path.basename(args.gltf) if args.gltf else args.part, 'grid': args.grid, 'tileSize': args.size,
-                   'frameOrigin': 'bottom-left', 'orthoScale': scale, 'centerHeight': center.z, 'frames': frames,
-                   'sourceTriangles': source_triangles}, f, indent=2)
+        json.dump(manifest, f, indent=2)
     print('ATLAS COMPLETE', args.out, flush=True)
 
 

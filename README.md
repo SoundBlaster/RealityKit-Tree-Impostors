@@ -94,6 +94,8 @@ yet favourable in the tested dense scene.
 The separate [complex CC0 tree fixture](docs/rich-tree-fixture.md) can be
 downloaded and baked to investigate a more intricate canopy without adding its
 large source mesh to this repository.
+The [satoyama reference notes](docs/satoyama-reference.md) compare techniques
+from a user-supplied Godot experiment with this implementation.
 
 ## Performance and limitations
 

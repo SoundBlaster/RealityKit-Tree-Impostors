@@ -41,9 +41,10 @@ enum GPUImpostor {
         // The geometry modifier overwrites positions. Conservative 3D bounds
         // keep RealityKit from culling cards rotated toward the camera.
         var positions = [SIMD3<Float>](), uv = [SIMD2<Float>](), indices = [UInt32]()
+        let bounds = 3 * scale
         for i in 0..<8 {
-            let n = UInt32(positions.count), z: Float = i % 2 == 0 ? -scale : scale
-            positions += [[-scale, -scale, z], [scale, -scale, z], [scale, scale, z], [-scale, scale, z]]
+            let n = UInt32(positions.count), z: Float = i % 2 == 0 ? -bounds : bounds
+            positions += [[-bounds, -bounds, z], [bounds, -bounds, z], [bounds, bounds, z], [-bounds, bounds, z]]
             // Attribute values, unlike vertex IDs, survive mesh optimization.
             uv += [[0, Float(i)], [1, Float(i)], [2, Float(i)], [3, Float(i)]]
             indices += [n, n + 1, n + 2, n, n + 2, n + 3]
