@@ -719,9 +719,11 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     func sourceTree() async throws -> Entity {
         if let fixtureReference {
             let entity = try await Entity(contentsOf: fixtureReference)
+            var opaqueTwigMaterials = 0
             if CommandLine.arguments.contains("--inspect-source-materials") ||
                 CommandLine.arguments.contains("--source-two-sided") ||
-                CommandLine.arguments.contains("--source-cutout") {
+                CommandLine.arguments.contains("--source-cutout") ||
+                CommandLine.arguments.contains("--source-twig-opaque") {
                 func inspect(_ current: Entity) {
                     if var model = current.components[ModelComponent.self] {
                         model.materials = model.materials.map { material in
@@ -730,6 +732,13 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                                     print("SOURCE_MATERIAL", current.name, "PBR", "culling", pbr.faceCulling,
                                           "cutoff", String(describing: pbr.opacityThreshold), "blending", pbr.blending,
                                           "emissive", pbr.emissiveColor)
+                                }
+                                if CommandLine.arguments.contains("--source-twig-opaque"),
+                                   case .transparent = pbr.blending {
+                                    pbr.faceCulling = .none
+                                    pbr.opacityThreshold = nil
+                                    pbr.blending = .opaque
+                                    opaqueTwigMaterials += 1
                                 }
                                 if CommandLine.arguments.contains("--source-two-sided") { pbr.faceCulling = .none }
                                 if CommandLine.arguments.contains("--source-cutout"), case .transparent = pbr.blending {
@@ -748,6 +757,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                     for child in current.children { inspect(child) }
                 }
                 inspect(entity)
+            }
+            if CommandLine.arguments.contains("--source-twig-opaque"), opaqueTwigMaterials != 1 {
+                throw NSError(domain: "Expected exactly one transparent fir foliage material", code: 1)
             }
             return entity
         }

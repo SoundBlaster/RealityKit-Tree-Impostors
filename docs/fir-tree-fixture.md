@@ -35,6 +35,18 @@ prepared file and mask for both the atlas and the reference. It is not a
 12×12, ray-marched recreation of the post. Inspect alpha cutouts, two-sided
 foliage, and root placement in RealityKit separately from Blender.
 
+This high-detail source models its needles with geometry. For the reference
+view, `--source-twig-opaque` changes its single transparent PBR material to
+two-sided opaque while retaining its PBR colors. The option fails if the
+loaded reference has anything other than one transparent PBR material; it is
+intended for this known fixture, not arbitrary foliage. It does not change the
+baked impostor or input USDZ.
+
+```sh
+"$APP" --fixture-dir "$FIXTURE/bake-512" --fixture-reference "$FIXTURE/fir-reference.usdz" \
+  --focused-view --source-twig-opaque
+```
+
 ## Observed macOS result
 
 The 64-frame atlas passed the color bake check. A CPU model of the GPU strip
@@ -42,12 +54,18 @@ bounds checked 11,488,553 covered pixels on a 17×17 direction grid and mesh
 extents on a 129×129 grid. Five focused GPU snapshots completed and showed
 the green impostor. These are sampled checks, not a performance or iOS result.
 
-The exported 4,176,819-triangle source reference did load in RealityKit, but
-its needles looked extremely sparse at the lab's camera distance. The USD
+The exported 4,176,819-triangle source reference initially loaded in RealityKit
+with extremely sparse needles at the lab's camera distance. The USD
 material binds the twig PNG's red channel to opacity. RealityKit reported the
 corresponding PBR material as transparent with back-face culling and no opacity
-threshold. Diagnostic `--source-two-sided` and `--source-cutout` slightly
-increased visible detail but did not restore a convincing canopy; adding the
-color map to USD diffuse color also did not resolve it. Thus the source view
-is not a validated visual reference and the close-up comparison is not a
-quality or performance verdict on the impostor. The cause remains unresolved.
+threshold. Two-sided rendering, a cutoff, explicitly rebinding the grayscale
+mask, a packed RGBA image, and adding diffuse color did not restore the canopy.
+A solid diagnostic material revealed dense needle geometry; keeping the PBR
+material and making it opaque restored the green canopy in the macOS reference
+view. The opacity setting, rather than missing geometry, was the observed cause
+for this model and camera. Five fixed reference and five comparison snapshots
+at steps 0, 6, 7, 10, and 14 completed successfully; visible needle geometry
+and green PBR shading were inspected, with no obvious opaque card rectangles
+at those poses. The impostor still differs in density and silhouette. Source
+and impostor use different rasterization paths; screenshots alone are not a
+performance comparison, and neither the full orbit nor iOS was validated.
