@@ -1,0 +1,452 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */; };
+		0F4F4784BAFD5A571FE82541 /* terrain_kit.json in Resources */ = {isa = PBXBuildFile; fileRef = 5E26F0E1570E4B9004737E08 /* terrain_kit.json */; };
+		2856B87E7797D4682AEF8D2A /* source_opacity.png in Resources */ = {isa = PBXBuildFile; fileRef = 29DCDA3C976006C8466AB41E /* source_opacity.png */; };
+		324DEF64893A38C0404AA4AF /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
+		3B8AFB96114D2F951455EC91 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
+		6F8CF79A6081E54F80966C42 /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
+		754D2A368B30D35D2D1DFF54 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
+		7BDC51CBACC632E3540D2183 /* terrain_kit.bin in Resources */ = {isa = PBXBuildFile; fileRef = F6A7D80810C9013747F759F4 /* terrain_kit.bin */; };
+		88380B2C3CEDF871D596F569 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
+		887B08872A90101BF554A1B3 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
+		9E23D85170C8322A2FC39F9C /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
+		C39BA0D1C6F82BB9042D72B0 /* opacity.png in Resources */ = {isa = PBXBuildFile; fileRef = 3B0CB9BB711220490644C073 /* opacity.png */; };
+		E52EBAEA0DC4286240EAD76F /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
+		E973465DED0680653065DCA4 /* card_paw.png in Resources */ = {isa = PBXBuildFile; fileRef = 49C6F18AFE62D9D02105D74F /* card_paw.png */; };
+		F7B3EE9159926C2160B61250 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
+		F96367BBFE3D0D780516BA86 /* ImpostorMobileProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */; };
+		FCF0A69A5271EC4DF5618AC6 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUImpostor.swift; sourceTree = "<group>"; };
+		29DCDA3C976006C8466AB41E /* source_opacity.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = source_opacity.png; sourceTree = "<group>"; };
+		2AF4F15EC213AC63B55240B0 /* TreeImpostorIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TreeImpostorIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		3B0CB9BB711220490644C073 /* opacity.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = opacity.png; sourceTree = "<group>"; };
+		49C6F18AFE62D9D02105D74F /* card_paw.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = card_paw.png; sourceTree = "<group>"; };
+		4E46B7ECD56483B34741C10E /* atlas.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = atlas.png; sourceTree = "<group>"; };
+		5E26F0E1570E4B9004737E08 /* terrain_kit.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = terrain_kit.json; sourceTree = "<group>"; };
+		6946BAED32DB388BE3AAB516 /* metadata.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = metadata.png; sourceTree = "<group>"; };
+		99248021FF95C1F72EE6B241 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
+		9F04976554F468D271EB2396 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TreeImpostorMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorMobileProbe.swift; sourceTree = "<group>"; };
+		C88CAE1EC5B8A50E02ED554B /* Impostor.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Impostor.metal; sourceTree = "<group>"; };
+		F6A7D80810C9013747F759F4 /* terrain_kit.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = terrain_kit.bin; sourceTree = "<group>"; };
+		FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorLab.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		2EBAAD7FA202B35EC251693B /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				4E46B7ECD56483B34741C10E /* atlas.png */,
+				49C6F18AFE62D9D02105D74F /* card_paw.png */,
+				99248021FF95C1F72EE6B241 /* manifest.json */,
+				6946BAED32DB388BE3AAB516 /* metadata.png */,
+				3B0CB9BB711220490644C073 /* opacity.png */,
+				29DCDA3C976006C8466AB41E /* source_opacity.png */,
+				F6A7D80810C9013747F759F4 /* terrain_kit.bin */,
+				5E26F0E1570E4B9004737E08 /* terrain_kit.json */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		354EC8730182E70492AE2623 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				2AF4F15EC213AC63B55240B0 /* TreeImpostorIOS.app */,
+				B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		594C795E4DE459A0956160BA /* macOS */ = {
+			isa = PBXGroup;
+			children = (
+				FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */,
+			);
+			name = macOS;
+			path = Sources/macOS;
+			sourceTree = "<group>";
+		};
+		A18DA060E54E2D3CE946D863 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */,
+				C88CAE1EC5B8A50E02ED554B /* Impostor.metal */,
+			);
+			name = Shared;
+			path = Sources/Shared;
+			sourceTree = "<group>";
+		};
+		C5616BB4A99147CFDD39F197 = {
+			isa = PBXGroup;
+			children = (
+				F963652AE77D630DECA1A811 /* iOS */,
+				594C795E4DE459A0956160BA /* macOS */,
+				2EBAAD7FA202B35EC251693B /* Resources */,
+				A18DA060E54E2D3CE946D863 /* Shared */,
+				354EC8730182E70492AE2623 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		F963652AE77D630DECA1A811 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */,
+				9F04976554F468D271EB2396 /* Info.plist */,
+			);
+			name = iOS;
+			path = Sources/iOS;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		3FDB3622D983466CE5757DD9 /* TreeImpostorIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 40A1F87BB6E352015CFF667C /* Build configuration list for PBXNativeTarget "TreeImpostorIOS" */;
+			buildPhases = (
+				0DDD4707F7131B50F5B79354 /* Sources */,
+				F50D46A946EBC22E1913FCE2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TreeImpostorIOS;
+			packageProductDependencies = (
+			);
+			productName = TreeImpostorIOS;
+			productReference = 2AF4F15EC213AC63B55240B0 /* TreeImpostorIOS.app */;
+			productType = "com.apple.product-type.application";
+		};
+		C985178F12CFCCD64AC63BA9 /* TreeImpostorMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 23F0D794D03C20BC1F46665C /* Build configuration list for PBXNativeTarget "TreeImpostorMac" */;
+			buildPhases = (
+				D435E92DB982E6D346584B1F /* Sources */,
+				801C27746C08DDAF20A6156F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TreeImpostorMac;
+			packageProductDependencies = (
+			);
+			productName = TreeImpostorMac;
+			productReference = B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D2559FE8E4E583F4CD3855F2 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 81F9D0E8205C128F25398628 /* Build configuration list for PBXProject "RealityKitTreeImpostors" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = C5616BB4A99147CFDD39F197;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 354EC8730182E70492AE2623 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				C985178F12CFCCD64AC63BA9 /* TreeImpostorMac */,
+				3FDB3622D983466CE5757DD9 /* TreeImpostorIOS */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		801C27746C08DDAF20A6156F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9E23D85170C8322A2FC39F9C /* atlas.png in Resources */,
+				E973465DED0680653065DCA4 /* card_paw.png in Resources */,
+				3B8AFB96114D2F951455EC91 /* manifest.json in Resources */,
+				324DEF64893A38C0404AA4AF /* metadata.png in Resources */,
+				C39BA0D1C6F82BB9042D72B0 /* opacity.png in Resources */,
+				2856B87E7797D4682AEF8D2A /* source_opacity.png in Resources */,
+				7BDC51CBACC632E3540D2183 /* terrain_kit.bin in Resources */,
+				0F4F4784BAFD5A571FE82541 /* terrain_kit.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F50D46A946EBC22E1913FCE2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6F8CF79A6081E54F80966C42 /* atlas.png in Resources */,
+				754D2A368B30D35D2D1DFF54 /* manifest.json in Resources */,
+				E52EBAEA0DC4286240EAD76F /* metadata.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0DDD4707F7131B50F5B79354 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F7B3EE9159926C2160B61250 /* GPUImpostor.swift in Sources */,
+				88380B2C3CEDF871D596F569 /* Impostor.metal in Sources */,
+				F96367BBFE3D0D780516BA86 /* ImpostorMobileProbe.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D435E92DB982E6D346584B1F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FCF0A69A5271EC4DF5618AC6 /* GPUImpostor.swift in Sources */,
+				887B08872A90101BF554A1B3 /* Impostor.metal in Sources */,
+				0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		1B31FE9B38A844DEFBAD1F33 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		2CD951352FA9DAEEB41031C8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Sources/iOS/Info.plist;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.demo.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		5DB418402B94FACDA88FC9C8 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.demo.mac;
+				SDKROOT = macosx;
+			};
+			name = Release;
+		};
+		7058323B4D19DBAEB404A3ED /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.demo.mac;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
+		EAA987DFB101FBD419BD23C2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		EC2F3AE77889CAEA4694771C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Sources/iOS/Info.plist;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.demo.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		23F0D794D03C20BC1F46665C /* Build configuration list for PBXNativeTarget "TreeImpostorMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7058323B4D19DBAEB404A3ED /* Debug */,
+				5DB418402B94FACDA88FC9C8 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		40A1F87BB6E352015CFF667C /* Build configuration list for PBXNativeTarget "TreeImpostorIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2CD951352FA9DAEEB41031C8 /* Debug */,
+				EC2F3AE77889CAEA4694771C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		81F9D0E8205C128F25398628 /* Build configuration list for PBXProject "RealityKitTreeImpostors" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				1B31FE9B38A844DEFBAD1F33 /* Debug */,
+				EAA987DFB101FBD419BD23C2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = D2559FE8E4E583F4CD3855F2 /* Project object */;
+}

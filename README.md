@@ -1,0 +1,88 @@
+# RealityKit Tree Impostors
+
+An independent technical demo of octahedral tree impostors for Apple RealityKit.
+It bakes multiple views of a low-poly cypress into an atlas and uses a Metal
+`CustomMaterial` to select and blend three views per tree. The sample compares
+that representation with the original instanced 3D mesh. It is a research
+prototype, not a production-ready LOD system.
+
+![Source cypress on the left, three-view GPU impostor on the right](docs/demo-comparison.jpg)
+
+The general technique is inspired by the public [octahedral impostor tutorial](https://kvyverse.com/octahedral-tree-impostors).
+This implementation and its sample assets are independent; it does not contain
+code or art from that tutorial, GTA, or Rockstar Games. Similarity to publicly
+discussed techniques is not evidence of their internal implementation.
+
+## Run
+
+1. Open `RealityKitTreeImpostors.xcodeproj` in Xcode with an SDK for macOS 26
+   and iOS 26 or newer.
+2. Select **TreeImpostorMac** and **My Mac**, then run. The demo was tested on
+   macOS 27 with Xcode 27.1.
+3. Use **Source forest** and **GPU forest** to switch the same 400-tree scene
+   between the 90-triangle source and 16-triangle impostor. **Rotate view**
+   and **Slow orbit** move the camera. **Compare** returns to the close-up;
+   **GPU blend** switches the right-hand tree to the three-view GPU shader.
+
+The **TreeImpostorIOS** target contains a separate touch-controlled iOS 26+
+probe; select three or 400 trees and drag to rotate. It has compiled for iOS,
+but its actual appearance and performance on an iPhone have not been validated.
+Device signing requires your own development team in Xcode. The checked-in
+project was generated from `project.yml` with XcodeGen; XcodeGen is only needed
+to regenerate it after changing the project definition.
+
+## How it works
+
+1. `Tools/bake.py` captures 64 views over the upper hemisphere in Blender.
+   The checked-in `Resources/atlas.png` is an 8×8 atlas of 256×256 views.
+2. `Tools/build_metadata.py` packs per-view roots and eight silhouette-strip
+   bounds into a small lossless texture.
+3. `Sources/Shared/Impostor.metal` selects neighboring frames, adjusts the
+   eight strips, and alpha-blends three samples. RealityKit instances share one
+   mesh and material; camera data is updated on the CPU and view selection is
+   performed per instance on the GPU.
+
+The source mesh and baked example are included, so running the demo does not
+require Blender, another checkout, or asset generation. They originated in the
+author's Zeusus project; only the single cypress and its texture are included.
+
+## Tests and baking
+
+The geometry, metadata and bundled-resource checks need Python 3 only:
+
+```sh
+make test
+```
+
+To regenerate the atlas, use Blender 5.2 with its bundled Python/NumPy and
+choose an output directory outside the checkout. This step renders 64 frames:
+
+```sh
+blender -b --factory-startup --python-exit-code 1 --python Tools/bake.py -- \
+  --kit Resources --out /path/to/output --grid 8 --size 256
+PYTHONDONTWRITEBYTECODE=1 python3 Tools/build_metadata.py /path/to/output
+```
+
+`Tools/verify_bake.py`, `verify_gpu_bounds.py`, and `analyze_transitions.py`
+run inside Blender on that output. The shader and metadata layout are currently
+specialized for an 8×8 atlas, 256-pixel tiles and eight strips.
+
+## Performance and limitations
+
+The macOS demo accepts `--benchmark source|gpu --count N --layout fixed-area`
+for a fixed-footprint density stress; see [benchmark notes](docs/benchmarks.md)
+for commands and measurements. Both modes use `MeshInstancesComponent` and
+identical placements. The dense overlap test is intentionally unlike a normal
+game map. Update intervals are not direct GPU timings or presented-frame
+counts, and a count of submitted triangles does not prove a correct image.
+
+The atlas is unlit; the shader does not reconstruct depth, normals, dynamic
+lighting or shadows. It can show blur and ghosting. Atlas gutters, mip-safe
+padding, arbitrary instance rotation/scale, orthographic selection and LOD
+transitions are not verified. At extreme loads the source scene disappeared
+in one configuration despite reported submitted triangles. The prototype has
+not been integrated into a game or validated on an iPhone.
+
+## License
+
+The code and included cypress example assets are provided under the [MIT License](LICENSE).

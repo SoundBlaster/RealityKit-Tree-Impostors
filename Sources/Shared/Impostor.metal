@@ -1,0 +1,144 @@
+#include <metal_stdlib>
+#include <RealityKit/RealityKit.h>
+using namespace metal;
+
+// Independent research implementation. The metadata texture is 8x128:
+// each frame has one row of (left,right,0,1) strip bounds and one row
+// containing (rootU,rootV,centerHeight/scale,1), with the frame's vertical
+// direction in pixel 7 R; empty strips have left > right.
+namespace impostor {
+constant int grid = 8;
+constant float planeBottom = -0.5;
+constant float planeHeight = 1.5;
+
+struct Selection {
+    int2 a, b, c;
+    float3 weights;
+};
+
+inline float2 encode(float3 dir) {
+    // RealityKit Y-up -> source Z-up.
+    float3 d = float3(dir.x, -dir.z, max(dir.y, 0.0));
+    float denom = max(abs(d.x) + abs(d.y) + d.z, 1e-6);
+    return clamp(float2(d.x + d.y, d.x - d.y) / denom * 0.5 + 0.5, 0.0, 1.0);
+}
+
+inline Selection select(float2 encoded) {
+    float2 p = encoded * float(grid) - 0.5;
+    int2 lo = int2(floor(p));
+    float2 f = fract(p);
+    Selection s;
+    if (f.x + f.y <= 1.0) {
+        s.a = lo; s.b = lo + int2(1, 0); s.c = lo + int2(0, 1);
+        s.weights = float3(1.0 - f.x - f.y, f.x, f.y);
+    } else {
+        s.a = lo + int2(1, 1); s.b = lo + int2(0, 1); s.c = lo + int2(1, 0);
+        s.weights = float3(f.x + f.y - 1.0, 1.0 - f.x, 1.0 - f.y);
+    }
+    s.a = clamp(s.a, int2(0), int2(grid - 1));
+    s.b = clamp(s.b, int2(0), int2(grid - 1));
+    s.c = clamp(s.c, int2(0), int2(grid - 1));
+    return s;
+}
+
+inline uint frameIndex(int2 tile) { return uint(tile.y * grid + tile.x); }
+inline float2 root(texture2d<half> metadata, int2 tile) {
+    return float2(metadata.read(uint2(0, frameIndex(tile) * 2 + 1)).rg);
+}
+inline float frameCos(texture2d<half> metadata, int2 tile) {
+    float z = float(metadata.read(uint2(7, frameIndex(tile) * 2 + 1)).r);
+    return sqrt(max(0.0, 1.0 - z * z));
+}
+inline float viewCos(float2 encoded) {
+    float2 ab = encoded * 2.0 - 1.0;
+    float2 xy = float2(ab.x + ab.y, ab.x - ab.y) * 0.5;
+    float z = max(0.0, 1.0 - abs(xy.x) - abs(xy.y));
+    return max(length(xy) / max(length(float3(xy, z)), 1e-6), 0.05);
+}
+
+inline void growBounds(texture2d<half> metadata, int2 tile, float weight,
+                       float y0, float y1, float cosine, thread float &left, thread float &right) {
+    if (weight <= 0.00001) return;
+    float2 r = root(metadata, tile);
+    float ratio = frameCos(metadata, tile) / cosine;
+    int a = max(0, int(floor((y0 * ratio + r.y) * 8.0)));
+    int b = min(7, int(floor((y1 * ratio + r.y) * 8.0)));
+    for (int i = a; i <= b; ++i) {
+        float2 bounds = float2(metadata.read(uint2(uint(i), frameIndex(tile) * 2)).rg);
+        if (bounds.x <= bounds.y) {
+            left = min(left, bounds.x - r.x);
+            right = max(right, bounds.y - r.x);
+        }
+    }
+}
+}
+
+[[visible]]
+void treeImpostorGeometry(realitykit::geometry_parameters params) {
+    using namespace impostor;
+    float4 camera = params.uniforms().custom_parameter();
+    float scale = abs(camera.w);
+    float4x4 modelToWorld = params.uniforms().model_to_world();
+    float3 origin = (modelToWorld * float4(0, 0, 0, 1)).xyz;
+    auto metadata = params.textures().custom();
+    float centerHeight = float(metadata.read(uint2(0, 1)).b) * scale;
+    // Positive scale: perspective camera position; negative: orthographic
+    // direction toward the viewer. Absolute w is the baked orthographic size.
+    float3 vector = camera.w < 0.0 ? camera.xyz : camera.xyz - origin - float3(0, centerHeight, 0);
+    float3 dir = normalize(vector);
+    float3 right = cross(float3(0, 1, 0), dir);
+    if (dot(right, right) < 1e-8) right = float3(1, 0, 0);
+    else right = normalize(right);
+    float3 up = normalize(cross(dir, right));
+    float2 encoded = encode(dir);
+    Selection s = select(encoded);
+    float2 identity = params.geometry().uv0();
+    int band = clamp(int(round(identity.y)), 0, 7);
+    int corner = clamp(int(round(identity.x)), 0, 3);
+    float y0 = planeBottom + float(band) * (planeHeight / 8.0);
+    float y1 = y0 + planeHeight / 8.0;
+    float left = 1.0, rightEdge = -1.0;
+    float cosine = viewCos(encoded);
+    growBounds(metadata, s.a, s.weights.x, y0, y1, cosine, left, rightEdge);
+    growBounds(metadata, s.b, s.weights.y, y0, y1, cosine, left, rightEdge);
+    growBounds(metadata, s.c, s.weights.z, y0, y1, cosine, left, rightEdge);
+    if (rightEdge < left) { left = 0; rightEdge = 0; }
+    // One texel of conservative padding avoids clipping antialiasing.
+    left -= 1.0 / 256.0; rightEdge += 1.0 / 256.0;
+    float x = (corner == 0 || corner == 3) ? left : rightEdge;
+    float y = corner < 2 ? y0 : y1;
+    float3 target = origin + (right * x + up * y) * scale;
+    params.geometry().set_world_position_offset(target - params.geometry().world_position());
+    params.geometry().set_uv0(float2(x, y));
+    params.geometry().set_color(float4(encoded, 0, 1));
+}
+
+[[visible]]
+void treeImpostorSurface(realitykit::surface_parameters params) {
+    using namespace impostor;
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::none);
+    Selection s = select(params.geometry().color().xy);
+    float2 xy = params.geometry().uv0();
+    auto metadata = params.textures().custom();
+    auto atlas = params.textures().base_color();
+    int2 tiles[3] = {s.a, s.b, s.c};
+    float cosine = viewCos(params.geometry().color().xy);
+    half4 result = half4(0);
+    for (int i = 0; i < 3; ++i) {
+        float ratio = frameCos(metadata, tiles[i]) / cosine;
+        float2 local = float2(xy.x, xy.y * ratio) + root(metadata, tiles[i]);
+        bool inside = all(local >= 0.0) && all(local <= 1.0);
+        float2 safe = clamp(local, 0.5 / 256.0, 1.0 - 0.5 / 256.0);
+        float2 atlasUV = (float2(tiles[i]) + safe) / float(grid);
+        // Direct Metal texture coordinates have the opposite vertical origin
+        // to RealityKit's built-in material path used by the CPU reference.
+        atlasUV.y = 1.0 - atlasUV.y;
+        half4 pixel = atlas.sample(linear, atlasUV);
+        half alpha = inside ? pixel.a : half(0);
+        half weight = half(s.weights[i]);
+        result.rgb += pixel.rgb * alpha * weight;
+        result.a += alpha * weight;
+    }
+    params.surface().set_emissive_color(result.rgb / max(result.a, half(0.0001)));
+    params.surface().set_opacity(result.a);
+}

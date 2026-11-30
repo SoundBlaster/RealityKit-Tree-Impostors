@@ -1,0 +1,520 @@
+import AppKit
+import Combine
+import Darwin
+import RealityKit
+import simd
+
+// Standalone research fixture. The nearest-view CPU path is retained as a
+// comparison; the GPU path selects and blends views per instance.
+struct Atlas: Decodable {
+    struct Frame: Decodable {
+        let row: Int, col: Int
+        let direction: [Float], stripBoundsPixelsBottomUp: [[Int]?], rootUV: [Float]
+    }
+    let grid: Int, tileSize: Int, orthoScale: Float, frames: [Frame]
+}
+struct Kit: Decodable {
+    struct Sub: Decodable { let material, vertexStart, vertexCount, indexStart, indexCount: Int }
+    struct Mat: Decodable { let texture: String? }
+    let vertexCount: Int, materials: [Mat], parts: [String: [Sub]]
+}
+
+@main
+final class ImpostorLab: NSObject, NSApplicationDelegate {
+    var window: NSWindow!
+    var view: ARView!
+    let root = AnchorEntity(world: .zero)
+    let camera = PerspectiveCamera()
+    var card: ModelEntity?
+    var atlas: Atlas!
+    var cardMaterial: UnlitMaterial!
+    var gpuMaterial: CustomMaterial?
+    var gpuCard: ModelEntity?
+    var gpuMode = false
+    var gpuInstances = false
+    var forest: ModelEntity?
+    var forestFloor: ModelEntity?
+    var forestMode: String?
+    var comparisonFloor: ModelEntity?
+    var benchmarkEntities = [ModelEntity]()
+    var originalTree: Entity?
+    var status: NSTextField!
+    var angle: Float = 0.8
+    var orbitTimer: Timer?
+    var benchmarkTimer: Timer?
+    var benchmarkWatchdog: Timer?
+    var updateSubscription: (any Cancellable)?
+    var warmupStart: TimeInterval?
+    var benchmarkSamples = [Double]()
+    var benchmarkMode: String?
+    var benchmarkCount = 0
+    var benchmarkActive = false
+    var benchmarkWarmup: TimeInterval = 5
+    var benchmarkDuration: TimeInterval = 10
+    var benchmarkLayout = "expanded"
+    var benchmarkBatchSize = 16_384
+
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = ImpostorLab()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        // NSApplication does not own its delegate; retain the harness and its
+        // timers/subscriptions until the event loop actually terminates.
+        withExtendedLifetime(delegate) { app.run() }
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        do { try setup() } catch {
+            NSLog("Impostor lab failed: %@", String(describing: error))
+            NSApplication.shared.terminate(nil)
+        }
+    }
+    func resource(_ name: String, _ ext: String) throws -> URL {
+        guard let url = Bundle.main.url(forResource: name, withExtension: ext) else {
+            throw NSError(domain: "ImpostorLab missing \(name).\(ext)", code: 1)
+        }
+        return url
+    }
+    func material(colorURL: URL, maskURL: URL) throws -> PhysicallyBasedMaterial {
+        var mat = PhysicallyBasedMaterial()
+        let color = try TextureResource.load(contentsOf: colorURL, options: .init(semantic: .color))
+        let mask = try TextureResource.load(contentsOf: maskURL, options: .init(semantic: .raw))
+        mat.baseColor = .init(tint: .white, texture: .init(color))
+        mat.blending = .transparent(opacity: .init(scale: 1, texture: .init(mask)))
+        mat.opacityThreshold = 0.35
+        mat.faceCulling = .none
+        mat.roughness = .init(floatLiteral: 1)
+        return mat
+    }
+    func impostorMaterial(colorURL: URL, maskURL: URL) throws -> UnlitMaterial {
+        var mat = UnlitMaterial()
+        let color = try TextureResource.load(contentsOf: colorURL, options: .init(semantic: .color))
+        let mask = try TextureResource.load(contentsOf: maskURL, options: .init(semantic: .raw))
+        mat.color = .init(tint: .white, texture: .init(color))
+        mat.blending = .transparent(opacity: .init(scale: 1, texture: .init(mask)))
+        mat.opacityThreshold = 0.35
+        if #available(macOS 15.0, *) { mat.faceCulling = .none }
+        return mat
+    }
+    func setup() throws {
+        let args = CommandLine.arguments
+        func option(_ name: String) -> String? {
+            guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        benchmarkMode = option("--benchmark")
+        if let benchmarkMode {
+            guard ["source", "impostor", "gpu"].contains(benchmarkMode),
+                  let count = option("--count").flatMap(Int.init), (1...1_000_000).contains(count) else {
+                throw NSError(domain: "ImpostorLab invalid benchmark options", code: 1)
+            }
+            benchmarkCount = count
+            benchmarkActive = true
+            if let text = option("--warmup"), let seconds = Double(text), (5...60).contains(seconds) {
+                benchmarkWarmup = seconds
+            }
+            if let text = option("--duration"), let seconds = Double(text), (5...60).contains(seconds) {
+                benchmarkDuration = seconds
+            }
+            if let layout = option("--layout") {
+                guard ["expanded", "fixed-area"].contains(layout) else {
+                    throw NSError(domain: "ImpostorLab invalid benchmark layout", code: 1)
+                }
+                benchmarkLayout = layout
+            }
+            if let text = option("--batch-size") {
+                guard let size = Int(text), (1...65_536).contains(size) else {
+                    throw NSError(domain: "ImpostorLab invalid batch size", code: 1)
+                }
+                benchmarkBatchSize = size
+            }
+        }
+        atlas = try JSONDecoder().decode(Atlas.self, from: Data(contentsOf: resource("manifest", "json")))
+        cardMaterial = try impostorMaterial(colorURL: resource("atlas", "png"), maskURL: resource("opacity", "png"))
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
+                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = "RealityKit · tree impostor research"
+        view = ARView(frame: NSRect(x: 0, y: 90, width: 1100, height: 630))
+        view.autoresizingMask = [.width, .height]
+        if args.contains("--statistics") { view.debugOptions.insert(.showStatistics) }
+        view.environment.background = .color(NSColor(calibratedRed: 0.58, green: 0.72, blue: 0.78, alpha: 1))
+        window.contentView?.addSubview(view)
+        status = NSTextField(labelWithString: "")
+        status.frame = NSRect(x: 15, y: 10, width: 1000, height: 22)
+        status.autoresizingMask = [.width]
+        window.contentView?.addSubview(status)
+        let button = NSButton(title: "Rotate view", target: self, action: #selector(rotate))
+        button.frame = NSRect(x: 935, y: 43, width: 145, height: 32)
+        button.autoresizingMask = [.minXMargin]
+        window.contentView?.addSubview(button)
+        let orbitButton = NSButton(title: "Slow orbit", target: self, action: #selector(toggleOrbit))
+        orbitButton.frame = NSRect(x: 780, y: 43, width: 145, height: 32)
+        orbitButton.autoresizingMask = [.minXMargin]
+        window.contentView?.addSubview(orbitButton)
+        let gpuButton = NSButton(title: "GPU blend", target: self, action: #selector(toggleGPU))
+        gpuButton.frame = NSRect(x: 625, y: 43, width: 145, height: 32)
+        gpuButton.autoresizingMask = [.minXMargin]
+        window.contentView?.addSubview(gpuButton)
+        let groupButton = NSButton(title: "GPU instances", target: self, action: #selector(toggleGPUInstances))
+        groupButton.frame = NSRect(x: 470, y: 43, width: 145, height: 32)
+        groupButton.autoresizingMask = [.minXMargin]
+        window.contentView?.addSubview(groupButton)
+        for (index, title, action) in [(0, "Compare", #selector(showComparison)),
+                                       (1, "Source forest", #selector(showSourceForest)),
+                                       (2, "GPU forest", #selector(showGPUForest))] {
+            let control = NSButton(title: title, target: self, action: action)
+            control.frame = NSRect(x: CGFloat(5 + index * 155), y: 43, width: 145, height: 32)
+            window.contentView?.addSubview(control)
+        }
+        view.scene.addAnchor(root)
+        root.addChild(camera)
+        camera.camera.fieldOfViewInDegrees = 42
+        let light = DirectionalLight()
+        light.light.intensity = 3000
+        light.look(at: .zero, from: [3, 8, 5], relativeTo: nil)
+        root.addChild(light)
+        let floor = ModelEntity(mesh: .generateBox(size: [12, 0.04, 8]), materials: [SimpleMaterial(color: .systemGreen, isMetallic: false)])
+        floor.position.y = -0.03
+        root.addChild(floor)
+        comparisonFloor = floor
+        let source = try sourceTree()
+        originalTree = source
+        source.position = [-2.2, 0, 0]
+        root.addChild(source)
+        try updateView()
+        if benchmarkMode != nil { try setupBenchmark(source: source, floor: floor) }
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+    @objc func rotate() {
+        angle += .pi / 8
+        do { try updateView() } catch { NSLog("View update failed: %@", String(describing: error)) }
+    }
+    @objc func toggleGPU() {
+        guard benchmarkMode == nil else { return }
+        if forestMode != nil { showComparison() }
+        if gpuInstances { toggleGPUInstances() }
+        gpuMode.toggle()
+        do { try updateView() } catch {
+            gpuMode = false
+            NSLog("GPU impostor unavailable: %@", String(describing: error))
+            status.stringValue = "GPU impostor error: \(error)"
+            try? updateView()
+        }
+    }
+    @objc func toggleGPUInstances() {
+        guard benchmarkMode == nil else { return }
+        if forestMode != nil { showComparison() }
+        guard #available(macOS 26.0, *) else { status.stringValue = "GPU instances require macOS 26"; return }
+        do {
+            if !gpuMode { gpuMode = true; try updateView() }
+            guard let gpuCard, let model = gpuCard.model else { return }
+            gpuInstances.toggle()
+            originalTree?.isEnabled = !gpuInstances
+            if gpuInstances {
+                let data = try LowLevelInstanceData(instanceCount: 3)
+                data.withMutableTransforms { buffer in
+                    for i in 0..<3 {
+                        var transform = matrix_identity_float4x4
+                        transform.columns.3 = [Float(i - 1) * 5, 0, 0, 1]
+                        buffer[i] = transform
+                    }
+                }
+                gpuCard.position = .zero
+                gpuCard.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
+                    bounds: BoundingBox(min: [-11, -6, -6], max: [11, 8, 6])))
+            } else {
+                gpuCard.components.remove(MeshInstancesComponent.self)
+                gpuCard.position = [2.2, 0, 0]
+            }
+            try updateView()
+        } catch { NSLog("GPU instance diagnostic failed: %@", String(describing: error)) }
+    }
+    func makeGPUCard() throws -> ModelEntity {
+        let (entity, mat) = try GPUImpostor.make(scale: atlas.orthoScale,
+            atlasURL: resource("atlas", "png"), metadataURL: resource("metadata", "png"))
+        gpuMaterial = mat
+        entity.position = [2.2, 0, 0]
+        return entity
+    }
+    @objc func showComparison() {
+        guard benchmarkMode == nil else { return }
+        forest?.removeFromParent()
+        forestFloor?.removeFromParent()
+        forest = nil
+        forestFloor = nil
+        forestMode = nil
+        comparisonFloor?.isEnabled = true
+        originalTree?.isEnabled = true
+        try? updateView()
+    }
+    @objc func showSourceForest() { showForest(mode: "source") }
+    @objc func showGPUForest() { showForest(mode: "gpu") }
+
+    func showForest(mode: String) {
+        guard benchmarkMode == nil else { return }
+        guard #available(macOS 26.0, *) else { status.stringValue = "Forest mode requires macOS 26"; return }
+        do {
+            guard let source = originalTree?.children.first as? ModelEntity, let sourceModel = source.model else {
+                throw NSError(domain: "Source tree model missing", code: 1)
+            }
+            let model: ModelComponent
+            if mode == "gpu" {
+                let newCard = try makeGPUCard()
+                guard let gpuModel = newCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+                model = gpuModel
+            } else { model = sourceModel }
+            let grid = 20, spacing: Float = 2.5
+            let extent = Float(grid - 1) * spacing, center = extent / 2
+            let data = try LowLevelInstanceData(instanceCount: grid * grid)
+            data.withMutableTransforms { buffer in
+                for i in 0..<(grid * grid) {
+                    var transform = matrix_identity_float4x4
+                    transform.columns.3 = [Float(i % grid) * spacing - center, 0,
+                                           Float(i / grid) * spacing - center, 1]
+                    buffer[i] = transform
+                }
+            }
+            let trees = ModelEntity(mesh: model.mesh, materials: model.materials)
+            let bound = center + 8
+            trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
+                bounds: BoundingBox(min: [-bound, -8, -bound], max: [bound, 12, bound])))
+            let floor = ModelEntity(mesh: .generateBox(size: [extent + 8, 0.04, extent + 8]),
+                materials: [SimpleMaterial(color: .systemGreen, isMetallic: false)])
+            floor.position.y = -0.03
+            forest?.removeFromParent()
+            forestFloor?.removeFromParent()
+            card?.removeFromParent()
+            gpuCard?.removeFromParent()
+            originalTree?.isEnabled = false
+            comparisonFloor?.isEnabled = false
+            forest = trees
+            forestFloor = floor
+            forestMode = mode
+            root.addChild(floor)
+            root.addChild(trees)
+            try updateView()
+        } catch {
+            status.stringValue = "Forest demo error: \(error)"
+            NSLog("Forest demo failed: %@", String(describing: error))
+        }
+    }
+    @objc func toggleOrbit() {
+        guard benchmarkMode == nil else { return }
+        if orbitTimer != nil {
+            orbitTimer?.invalidate()
+            orbitTimer = nil
+        } else {
+            orbitTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                guard let self = self else { return }
+                self.angle += .pi / 540 // one degree per three updates
+                do { try self.updateView() } catch { NSLog("Orbit failed: %@", String(describing: error)) }
+            }
+        }
+    }
+
+    func setupBenchmark(source: Entity, floor: ModelEntity) throws {
+        guard #available(macOS 26.0, *), let mode = benchmarkMode,
+              let sourceEntity = source.children.first as? ModelEntity, let sourceModel = sourceEntity.model,
+              let card = card, let cardModel = card.model else {
+            throw NSError(domain: "ImpostorLab benchmark requires macOS 26 and both models", code: 1)
+        }
+        let model: ModelComponent
+        if mode == "gpu" {
+            let gpu = try makeGPUCard()
+            guard let gpuModel = gpu.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            model = gpuModel
+        } else { model = mode == "source" ? sourceModel : cardModel }
+        source.removeFromParent()
+        card.removeFromParent()
+        floor.removeFromParent()
+        let grid = Int(ceil(sqrt(Double(benchmarkCount))))
+        let extent: Float = benchmarkLayout == "fixed-area" ? 47.5 : Float(max(grid - 1, 1)) * 2.5
+        let spacing = extent / Float(max(grid - 1, 1))
+        let center = extent * 0.5
+        let bound = center + 8
+        let bounds = BoundingBox(min: [-bound, -8, -bound], max: [bound, 12, bound])
+        benchmarkEntities.removeAll()
+        for offset in stride(from: 0, to: benchmarkCount, by: benchmarkBatchSize) {
+            let batchCount = min(benchmarkBatchSize, benchmarkCount - offset)
+            let instanceData = try LowLevelInstanceData(instanceCount: batchCount)
+            instanceData.withMutableTransforms { buffer in
+                for index in 0..<batchCount {
+                    let i = offset + index
+                    var transform = matrix_identity_float4x4
+                    let x = Float(i % grid) * spacing - center
+                    let z = Float(i / grid) * spacing - center
+                    // Only the CPU card bakes its x=2.2 anchor into the mesh.
+                    transform.columns.3 = [x - (mode == "impostor" ? 2.2 : 0), 0, z, 1]
+                    buffer[index] = transform
+                }
+            }
+            let entity = ModelEntity(mesh: model.mesh, materials: model.materials)
+            entity.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: instanceData, bounds: bounds))
+            root.addChild(entity)
+            benchmarkEntities.append(entity)
+        }
+        let plane = ModelEntity(mesh: .generateBox(size: [extent + 8, 0.04, extent + 8]), materials: [SimpleMaterial(color: .systemGreen, isMetallic: false)])
+        plane.position.y = -0.03
+        root.addChild(plane)
+        // Same fixed camera for each mode and count; this is a static scene.
+        let distance = max(extent * 1.7, 14)
+        // Match the billboard's baked test direction at the grid center.
+        camera.look(at: [0, 2.5, 0], from: [distance * 0.80, 2.5 + distance * 0.77, distance], relativeTo: nil)
+        if mode == "gpu", var material = gpuMaterial {
+            material.custom.value = [camera.position.x, camera.position.y, camera.position.z, atlas.orthoScale]
+            for entity in benchmarkEntities { entity.model?.materials = [material] }
+            gpuMaterial = material
+        }
+        // ARView may stop producing updates for a static scene. Nudge the
+        // camera equally in both runs so work is requested throughout.
+        let initialX = camera.position.x
+        let pulseStart = ProcessInfo.processInfo.systemUptime
+        benchmarkTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self = self else { return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - pulseStart
+            self.camera.position.x = initialX + Float(sin(elapsed * 2 * .pi / 5)) * 0.02
+            if mode == "gpu", var material = self.gpuMaterial {
+                let p = self.camera.position
+                material.custom.value = [p.x, p.y, p.z, self.atlas.orthoScale]
+                for entity in self.benchmarkEntities { entity.model?.materials = [material] }
+                self.gpuMaterial = material
+            }
+        }
+        benchmarkWatchdog = Timer.scheduledTimer(withTimeInterval: benchmarkWarmup + benchmarkDuration + 15, repeats: false) { [weak self] _ in
+            guard let self = self, self.benchmarkActive else { return }
+            let failure: [String: Any] = ["mode": mode, "configuredInstances": self.benchmarkCount,
+                "error": "Insufficient SceneEvents.Update callbacks to measure cadence", "samples": self.benchmarkSamples.count]
+            self.emitBenchmark(failure)
+            NSApplication.shared.terminate(nil)
+        }
+        status.stringValue = "Benchmark \(mode): \(benchmarkCount) instances · \(benchmarkLayout) · frame cadence"
+        updateSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            let timestamp = ProcessInfo.processInfo.systemUptime
+            let delta = event.deltaTime
+            DispatchQueue.main.async { [weak self] in self?.recordFrame(timestamp: timestamp, delta: delta) }
+        }
+    }
+
+    func recordFrame(timestamp: TimeInterval, delta: TimeInterval) {
+        guard benchmarkActive, let mode = benchmarkMode else { return }
+        if warmupStart == nil { warmupStart = timestamp }
+        guard let start = warmupStart else { return }
+        let elapsed = timestamp - start
+        if elapsed >= benchmarkWarmup && delta > 0 { benchmarkSamples.append(delta * 1000) }
+        guard elapsed >= benchmarkWarmup + benchmarkDuration, !benchmarkSamples.isEmpty else { return }
+        updateSubscription?.cancel()
+        updateSubscription = nil
+        benchmarkTimer?.invalidate()
+        benchmarkWatchdog?.invalidate()
+        benchmarkActive = false
+        let sorted = benchmarkSamples.sorted()
+        func percentile(_ p: Double) -> Double { sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * p))] }
+        let result: [String: Any] = ["mode": mode, "configuredInstances": benchmarkCount, "layout": benchmarkLayout,
+            "batchSize": benchmarkBatchSize, "configuredBatches": benchmarkEntities.count,
+            "samples": sorted.count, "warmupSeconds": benchmarkWarmup, "measurementSeconds": elapsed - benchmarkWarmup,
+            "frameIntervalMsMedian": percentile(0.5), "frameIntervalMsP95": percentile(0.95),
+            "frameIntervalMsMax": sorted.last!, "viewportPoints": [view.bounds.width, view.bounds.height],
+            "samplesOver16_67ms": sorted.filter { $0 > 1000.0 / 60.0 }.count,
+            "samplesOver33_33ms": sorted.filter { $0 > 1000.0 / 30.0 }.count,
+            "displayScale": window.backingScaleFactor,
+            "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization"]
+        emitBenchmark(result)
+        NSApplication.shared.terminate(nil)
+    }
+    func emitBenchmark(_ result: [String: Any]) {
+        do {
+            let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+            print("BENCHMARK_JSON " + String(decoding: json, as: UTF8.self))
+            fflush(stdout)
+        } catch { NSLog("Benchmark serialization failed: %@", String(describing: error)) }
+    }
+    func updateView() throws {
+        if let forestMode {
+            let distance: Float = 80.75
+            let cameraPosition = SIMD3<Float>(sin(angle) * distance, 2.5 + distance * 0.77, cos(angle) * distance)
+            camera.look(at: [0, 2.5, 0], from: cameraPosition, relativeTo: nil)
+            if forestMode == "gpu", var material = gpuMaterial {
+                material.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
+                forest?.model?.materials = [material]
+                gpuMaterial = material
+            }
+            status.stringValue = "\(forestMode == "gpu" ? "GPU impostor" : "Source") forest · 400 instances · rotate or orbit"
+            return
+        }
+        let cameraPosition = SIMD3<Float>(sin(angle) * 14, 10, cos(angle) * 14)
+        camera.look(at: [0, 2.5, 0], from: cameraPosition, relativeTo: nil)
+        let anchor = SIMD3<Float>(2.2, 0, 0)
+        if gpuMode {
+            card?.removeFromParent()
+            if gpuCard == nil { gpuCard = try makeGPUCard() }
+            guard let gpuCard, var gpuMaterial else { return }
+            gpuMaterial.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
+            gpuCard.model?.materials = [gpuMaterial]
+            if gpuCard.parent == nil { root.addChild(gpuCard) }
+            status.stringValue = gpuInstances ? "GPU instances: three blended trees" : "Left: original 90 tris · Right: GPU blend up to 16 tris"
+            return
+        }
+        gpuCard?.removeFromParent()
+        let direction = simd_normalize(cameraPosition - (anchor + SIMD3<Float>(0, 2.5, 0)))
+        // Convert RealityKit Y-up to the kit's Z-up convention.
+        let d = SIMD3<Float>(direction.x, -direction.z, direction.y)
+        let denom = abs(d.x) + abs(d.y) + d.z
+        let u = (d.x + d.y) / denom * 0.5 + 0.5
+        let v = (d.x - d.y) / denom * 0.5 + 0.5
+        let col = min(atlas.grid - 1, max(0, Int(u * Float(atlas.grid))))
+        let row = min(atlas.grid - 1, max(0, Int(v * Float(atlas.grid))))
+        let frame = atlas.frames[row * atlas.grid + col]
+        let right = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), direction))
+        let up = simd_normalize(simd_cross(direction, right))
+        var positions = [SIMD3<Float>](), uvs = [SIMD2<Float>](), indices = [UInt32]()
+        for (i, pair) in frame.stripBoundsPixelsBottomUp.enumerated() {
+            guard let pair = pair else { continue }
+            let left = Float(pair[0]) / Float(atlas.tileSize), rightEdge = Float(pair[1]) / Float(atlas.tileSize)
+            let bottom = Float(i) / 8, top = Float(i + 1) / 8
+            let n = UInt32(positions.count)
+            for (x, y) in [(left, bottom), (rightEdge, bottom), (rightEdge, top), (left, top)] {
+                positions.append(anchor + right * ((x - frame.rootUV[0]) * atlas.orthoScale) + up * ((y - frame.rootUV[1]) * atlas.orthoScale))
+                // TerrainKit's RealityKit UV convention is bottom-up, like the bake metadata.
+                uvs.append([(Float(col) + x) / Float(atlas.grid), (Float(row) + y) / Float(atlas.grid)])
+            }
+            indices += [n, n + 1, n + 2, n, n + 2, n + 3]
+        }
+        var descriptor = MeshDescriptor(name: "octahedral-strips")
+        descriptor.positions = .init(positions)
+        descriptor.textureCoordinates = .init(uvs)
+        descriptor.primitives = .triangles(indices)
+        card?.removeFromParent()
+        card = ModelEntity(mesh: try MeshResource.generate(from: [descriptor]), materials: [cardMaterial])
+        root.addChild(card!)
+        status.stringValue = "Left: original 90 tris   ·   Right: atlas \(indices.count / 3) tris   ·   View \(row), \(col)"
+    }
+    func sourceTree() throws -> Entity {
+        let kit = try JSONDecoder().decode(Kit.self, from: Data(contentsOf: resource("terrain_kit", "json")))
+        let data = try Data(contentsOf: resource("terrain_kit", "bin"))
+        let source = Entity()
+        func f(_ offset: Int) -> Float { data.withUnsafeBytes { Float(bitPattern: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian) } }
+        func idx(_ offset: Int) -> UInt32 { data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian } }
+        for sub in kit.parts["Terrain_Card_Pawcypress_A"] ?? [] {
+            var positions = [SIMD3<Float>](), normals = [SIMD3<Float>](), uv = [SIMD2<Float>]()
+            for i in 0..<sub.vertexCount {
+                let o = (sub.vertexStart + i) * 32
+                positions.append([f(o), f(o + 8), -f(o + 4)])
+                normals.append([f(o + 12), f(o + 20), -f(o + 16)])
+                uv.append([f(o + 24), f(o + 28)])
+            }
+            let offset = kit.vertexCount * 32 + sub.indexStart * 4
+            let indices = (0..<sub.indexCount).map { idx(offset + $0 * 4) }
+            var descriptor = MeshDescriptor(name: "source-tree")
+            descriptor.positions = .init(positions)
+            descriptor.normals = .init(normals)
+            descriptor.textureCoordinates = .init(uv)
+            descriptor.primitives = .triangles(indices)
+            let texture = kit.materials[sub.material].texture!
+            let mat = try material(colorURL: resource((texture as NSString).deletingPathExtension, (texture as NSString).pathExtension), maskURL: resource("source_opacity", "png"))
+            source.addChild(ModelEntity(mesh: try MeshResource.generate(from: [descriptor]), materials: [mat]))
+        }
+        return source
+    }
+}
