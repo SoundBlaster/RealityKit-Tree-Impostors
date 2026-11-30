@@ -9,7 +9,8 @@ enum GPUImpostor {
     static func make(scale: Float, atlasURL: URL, metadataURL: URL, bundle: Bundle = .main,
                      writesDepth: Bool = true, depthURL: URL? = nil,
                      fastDepth: Bool = false, nearestView: Bool = false,
-                     focusedView: Bool = false) throws -> (ModelEntity, CustomMaterial) {
+                     focusedView: Bool = false, alphaDither: Bool = false,
+                     alphaBlend: Bool = false) throws -> (ModelEntity, CustomMaterial) {
         guard scale > 0, let device = MTLCreateSystemDefaultDevice() else {
             throw NSError(domain: "Invalid impostor scale or missing Metal device", code: 1)
         }
@@ -17,8 +18,13 @@ enum GPUImpostor {
         guard !(nearestView && focusedView) else {
             throw NSError(domain: "Conflicting impostor view modes", code: 1)
         }
+        guard !(alphaDither && alphaBlend),
+              !(alphaDither || alphaBlend) || (focusedView && depthURL == nil) else {
+            throw NSError(domain: "Alpha experiments require focused view without depth reprojection", code: 1)
+        }
         let prefix = focusedView ? "treeImpostorFocused" : (nearestView ? "treeImpostorNearest" : "treeImpostor")
-        let surfaceName = depthURL == nil ? "\(prefix)Surface" :
+        let surfaceName = alphaDither ? "treeImpostorFocusedDitherSurface" : alphaBlend ?
+            "treeImpostorFocusedBlendSurface" : depthURL == nil ? "\(prefix)Surface" :
             (fastDepth ? "\(prefix)DepthFastSurface" : "\(prefix)DepthSurface")
         let surface = CustomMaterial.SurfaceShader(named: surfaceName, in: library)
         let geometry = CustomMaterial.GeometryModifier(

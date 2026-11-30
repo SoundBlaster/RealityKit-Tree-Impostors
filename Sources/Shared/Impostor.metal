@@ -199,7 +199,8 @@ void treeImpostorNearestGeometry(realitykit::geometry_parameters params) { posit
 [[visible]]
 void treeImpostorFocusedGeometry(realitykit::geometry_parameters params) { positionTree(params, 2); }
 
-inline void shadeTree(realitykit::surface_parameters params, int depthIterations, int mode) {
+inline void shadeTree(realitykit::surface_parameters params, int depthIterations, int mode,
+                      bool dither = false, bool softAlpha = false) {
     using namespace impostor;
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::none);
     Selection s = selectMode(params.geometry().color().xy, mode);
@@ -235,9 +236,13 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
     params.surface().set_emissive_color(result.rgb / max(result.a, half(0.0001)));
     // CustomMaterial does not automatically apply its opacity threshold.
     // Discard uncovered fragments so they cannot write card-shaped depth.
-    const half cutoff = half(params.material_constants().opacity_threshold());
+    float tileSize = float(atlas.get_width()) / float(grid);
+    float2 cell = floor(xy * tileSize);
+    float noise = fract(52.9829189 * fract(dot(cell, float2(0.06711056, 0.00583715))));
+    const half cutoff = softAlpha ? half(1.0 / 255.0) :
+        (dither ? half(noise) : half(params.material_constants().opacity_threshold()));
     if (result.a <= cutoff) discard_fragment();
-    params.surface().set_opacity(half(1));
+    params.surface().set_opacity(softAlpha ? result.a : half(1));
 }
 
 [[visible]]
@@ -260,6 +265,12 @@ void treeImpostorNearestDepthFastSurface(realitykit::surface_parameters params) 
 
 [[visible]]
 void treeImpostorFocusedSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 2); }
+
+[[visible]]
+void treeImpostorFocusedDitherSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 2, true); }
+
+[[visible]]
+void treeImpostorFocusedBlendSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 2, false, true); }
 
 [[visible]]
 void treeImpostorFocusedDepthSurface(realitykit::surface_parameters params) { shadeTree(params, 2, 2); }

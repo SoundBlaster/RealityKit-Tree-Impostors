@@ -364,12 +364,27 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     func makeGPUCard() throws -> ModelEntity {
         let depthURL = CommandLine.arguments.contains("--depth-reprojection")
             ? try resource("depth_atlas", "png") : nil
-        let (entity, mat) = try GPUImpostor.make(scale: atlas.orthoScale,
+        let (entity, material) = try GPUImpostor.make(scale: atlas.orthoScale,
             atlasURL: resource("atlas", "png"), metadataURL: resource("metadata", "png"),
             writesDepth: !CommandLine.arguments.contains("--snapshot-no-depth-writes"), depthURL: depthURL,
             fastDepth: CommandLine.arguments.contains("--depth-fast"),
             nearestView: CommandLine.arguments.contains("--nearest-view"),
-            focusedView: CommandLine.arguments.contains("--focused-view"))
+            focusedView: CommandLine.arguments.contains("--focused-view"),
+            alphaDither: CommandLine.arguments.contains("--alpha-dither"),
+            alphaBlend: CommandLine.arguments.contains("--alpha-blend"))
+        var mat = material
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--opacity-threshold") {
+            guard index + 1 < args.count, let cutoff = Float(args[index + 1]),
+                  cutoff.isFinite, (0...1).contains(cutoff) else {
+                throw NSError(domain: "Opacity threshold must be between 0 and 1", code: 1)
+            }
+            mat.opacityThreshold = cutoff
+            if var model = entity.model {
+                model.materials = [mat]
+                entity.model = model
+            }
+        }
         gpuMaterial = mat
         entity.position = [2.2, 0, 0]
         return entity

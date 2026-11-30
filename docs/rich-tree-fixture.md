@@ -146,3 +146,42 @@ focused. The proxy also includes camera motion, rasterization, and alpha cutoff;
 it is not a perceptual rating or a guarantee for other viewpoints. The
 comparison uses `Tools/analyze_orbit_transition.py`; see
 [an example focused capture](rich-tree/focused-512-transition.png).
+
+### Canopy density experiment
+
+When views of sparse foliage are blended, different leaves from adjacent
+frames can survive the same hard alpha cutoff. The canopy then appears denser
+between samples, even though the blend weights change continuously. The macOS
+demo offers these opt-in diagnostics for the corrected 512-pixel fixture:
+
+```sh
+"$APP" --fixture-dir "$FIXTURE/bake" --fixture-reference "$FIXTURE/reference.usdz" \
+  --focused-view --opacity-threshold 0.4
+"$APP" --fixture-dir "$FIXTURE/bake" --fixture-reference "$FIXTURE/reference.usdz" \
+  --focused-view --alpha-dither
+"$APP" --fixture-dir "$FIXTURE/bake" --fixture-reference "$FIXTURE/reference.usdz" \
+  --focused-view --alpha-blend
+```
+
+The last two experiments require `--focused-view` and do not support depth
+reprojection. Dither uses a card-local spatial pattern to approximate partial
+coverage; alpha blend writes partial opacity and retains depth writes. These
+are diagnostics, not accepted default rendering modes.
+
+On macOS Debug, 16 equally spaced views of the fixture were compared against
+the source at matched camera poses. The dark-mask coverage ratio averaged
+1.209 at cutoff 0.25, 1.071 at 0.4 and 0.972 at 0.5. These ratios depend on
+different source/imported materials, background and threshold: equal pixel
+counts do not establish matching silhouettes or perceptual quality. Mean mask
+IoU decreased from 0.598 at 0.25 to 0.587 at 0.4 and 0.573 at 0.5.
+
+On a separate 16-frame section of an orbit (start 0.845 rad, step 0.001 rad),
+the mean adjacent-frame dark-mask XOR/union was 0.0146 at cutoff 0.25, 0.0206
+at 0.4, and 0.0192 at 0.5; the worst pair for 0.4 reached 0.0437. The dither
+experiment reached 0.1296 on average and showed stippling; alpha blending
+averaged 0.0225 and looked translucent and blurred at close range. This proxy
+mixes camera motion and rasterization and is especially sensitive to partial
+opacity. A five-view GPU forest snapshot confirmed that trees were visible
+with alpha blending, but does not establish correct transparency ordering.
+No experiment was promoted to the default, and GPU cost was not measured.
+Reproduce area comparisons using `Tools/analyze_canopy_coverage.py`.
