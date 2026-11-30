@@ -717,7 +717,40 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     @MainActor
     func sourceTree() async throws -> Entity {
-        if let fixtureReference { return try await Entity(contentsOf: fixtureReference) }
+        if let fixtureReference {
+            let entity = try await Entity(contentsOf: fixtureReference)
+            if CommandLine.arguments.contains("--inspect-source-materials") ||
+                CommandLine.arguments.contains("--source-two-sided") ||
+                CommandLine.arguments.contains("--source-cutout") {
+                func inspect(_ current: Entity) {
+                    if var model = current.components[ModelComponent.self] {
+                        model.materials = model.materials.map { material in
+                            if var pbr = material as? PhysicallyBasedMaterial {
+                                if CommandLine.arguments.contains("--inspect-source-materials") {
+                                    print("SOURCE_MATERIAL", current.name, "PBR", "culling", pbr.faceCulling,
+                                          "cutoff", String(describing: pbr.opacityThreshold), "blending", pbr.blending,
+                                          "emissive", pbr.emissiveColor)
+                                }
+                                if CommandLine.arguments.contains("--source-two-sided") { pbr.faceCulling = .none }
+                                if CommandLine.arguments.contains("--source-cutout"), case .transparent = pbr.blending {
+                                    pbr.faceCulling = .none
+                                    pbr.opacityThreshold = 0.25
+                                }
+                                return pbr
+                            }
+                            if CommandLine.arguments.contains("--inspect-source-materials") {
+                                print("SOURCE_MATERIAL", current.name, String(reflecting: type(of: material)))
+                            }
+                            return material
+                        }
+                        current.components.set(model)
+                    }
+                    for child in current.children { inspect(child) }
+                }
+                inspect(entity)
+            }
+            return entity
+        }
         let kit = try JSONDecoder().decode(Kit.self, from: Data(contentsOf: resource("terrain_kit", "json")))
         let data = try Data(contentsOf: resource("terrain_kit", "bin"))
         let source = Entity()

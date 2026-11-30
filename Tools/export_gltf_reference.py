@@ -13,12 +13,15 @@ parser.add_argument('--gltf', required=True)
 parser.add_argument('--out', required=True)
 parser.add_argument('--pivot-xy', type=float, nargs=2, default=(0.0, 0.0), metavar=('X', 'Y'),
                     help='glTF ground pivot in imported Blender world coordinates')
+parser.add_argument('--object', help='name of a single glTF mesh to export')
+parser.add_argument('--alpha-mask', nargs=2, metavar=('MATERIAL', 'PNG'),
+                    help='attach a grayscale opacity map to a named glTF material')
 args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
 if not args.out.lower().endswith('.usdz'):
     raise ValueError('reference output must be a USDZ file')
 bpy.ops.object.select_all(action='SELECT')
 bpy.ops.object.delete(use_global=False)
-objects, _, triangles = gltf_source(args.gltf, args.pivot_xy)
+objects, _, triangles = gltf_source(args.gltf, args.pivot_xy, args.object, args.alpha_mask)
 for obj in objects:
     for slot in obj.material_slots:
         material = slot.material

@@ -5,6 +5,7 @@ import unittest
 import zlib
 
 from build_metadata import metadata_rows
+from prepare_fir_fixture import prepare
 
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'Resources'
@@ -33,6 +34,15 @@ def png_scanlines(name):
 
 
 class ResourceTests(unittest.TestCase):
+    def test_fir_fixture_selects_one_tree_and_rejects_unexpected_transforms(self):
+        scene = {'nodes': [{'name': 'other'}, {'name': 'fir_tree_01_a_LOD0'}],
+                 'scenes': [{'nodes': [0, 1]}]}
+        result = prepare(scene)
+        self.assertEqual(result['scenes'][0]['nodes'], [1])
+        self.assertEqual(result['nodes'][1]['scale'], [0.24, 0.24, 0.24])
+        with self.assertRaises(ValueError):
+            prepare(result)
+
     def test_atlas_matches_shader_layout_and_metadata(self):
         manifest = json.loads((RESOURCES / 'manifest.json').read_text())
         self.assertEqual((manifest['grid'], manifest['tileSize']), (8, 256))

@@ -17,18 +17,27 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from geometry import uv_to_direction, strip_bounds, ground_pivot_offset, anchor_camera_frame
 
 
-def gltf_source(path, pivot_xy=(0.0, 0.0)):
+def gltf_source(path, pivot_xy=(0.0, 0.0), object_name=None, alpha_mask=None):
     """Import a multi-material glTF fixture without changing its source files."""
     bpy.ops.import_scene.gltf(filepath=os.path.abspath(path))
     objects = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
     if not objects:
         raise ValueError('glTF contains no mesh')
+    if object_name is not None:
+        matching = [obj for obj in objects if obj.name == object_name]
+        if len(matching) != 1:
+            raise ValueError(f'expected exactly one glTF mesh named {object_name!r}')
+        for obj in objects:
+            if obj not in matching:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        objects = matching
     bpy.context.view_layer.update()
     corners = [obj.matrix_world @ Vector(corner) for obj in objects for corner in obj.bound_box]
     lower = tuple(min(v[i] for v in corners) for i in range(3))
     upper = tuple(max(v[i] for v in corners) for i in range(3))
     offset = Vector(ground_pivot_offset(lower[2], pivot_xy))
     roots = set()
+    mask_applied = False
     for obj in objects:
         root = obj
         while root.parent is not None:
@@ -56,7 +65,16 @@ def gltf_source(path, pivot_xy=(0.0, 0.0)):
                 emission.default_value = base.default_value
             bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
             bsdf.inputs['Emission Strength'].default_value = 1
+            if alpha_mask and original.name == alpha_mask[0]:
+                mask = material.node_tree.nodes.new('ShaderNodeTexImage')
+                mask.image = bpy.data.images.load(os.path.abspath(alpha_mask[1]), check_existing=True)
+                mask.image.colorspace_settings.name = 'Non-Color'
+                material.node_tree.links.new(mask.outputs['Color'], bsdf.inputs['Alpha'])
+                material.surface_render_method = 'DITHERED'
+                mask_applied = True
             slot.material = material
+    if alpha_mask and not mask_applied:
+        raise ValueError(f'alpha mask material {alpha_mask[0]!r} not found in selected source')
     tris = sum(sum(len(face.vertices) - 2 for face in obj.data.polygons) for obj in objects)
     return objects, np.array([tuple(v) for v in corners]), tris
 
@@ -68,6 +86,9 @@ def main():
     source.add_argument('--gltf', help='glTF 2.0 tree fixture; its dependent files must be present')
     parser.add_argument('--pivot-xy', type=float, nargs=2, default=(0.0, 0.0), metavar=('X', 'Y'),
                         help='glTF ground pivot in imported Blender world coordinates (default: authored origin)')
+    parser.add_argument('--object', help='name of a single glTF mesh to bake')
+    parser.add_argument('--alpha-mask', nargs=2, metavar=('MATERIAL', 'PNG'),
+                        help='attach a grayscale opacity map to a named glTF material')
     parser.add_argument('--out', required=True)
     parser.add_argument('--part', default='Terrain_Card_Pawcypress_A')
     parser.add_argument('--grid', type=int, default=8)
@@ -76,11 +97,13 @@ def main():
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
     if args.grid < 2 or args.size < 16:
         raise ValueError('grid >= 2 and size >= 16 required')
+    if not args.gltf and (args.object or args.alpha_mask):
+        raise ValueError('--object and --alpha-mask require --gltf')
     os.makedirs(args.out, exist_ok=True)
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     if args.gltf:
-        objects, all_positions, source_triangles = gltf_source(args.gltf, args.pivot_xy)
+        objects, all_positions, source_triangles = gltf_source(args.gltf, args.pivot_xy, args.object, args.alpha_mask)
     else:
         with open(os.path.join(args.kit, 'terrain_kit.json')) as f:
             kit = json.load(f)
@@ -255,6 +278,8 @@ def main():
                 'sourceTriangles': source_triangles}
     if args.gltf:
         manifest['sourcePivotXY'] = list(args.pivot_xy)
+        if args.object:
+            manifest['sourceObject'] = args.object
     with open(os.path.join(args.out, 'manifest.json'), 'w') as f:
         json.dump(manifest, f, indent=2)
     print('ATLAS COMPLETE', args.out, flush=True)

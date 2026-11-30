@@ -1,4 +1,4 @@
-"""Fetch the pinned CC0 Tree Small 02 fixture without overwriting user files."""
+"""Fetch a pinned CC0 tree fixture without overwriting user files."""
 import argparse
 import hashlib
 import json
@@ -19,10 +19,12 @@ def digest(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--out', required=True)
+    parser.add_argument('--manifest', default=str(Path(__file__).with_name('tree_small_02_source.json')),
+                        help='source manifest (default: Tree Small 02)')
     args = parser.parse_args()
     output = Path(args.out).resolve()
     output.mkdir(parents=True, exist_ok=True)
-    manifest = json.loads(Path(__file__).with_name('tree_small_02_source.json').read_text())
+    manifest = json.loads(Path(args.manifest).read_text())
     for item in manifest['files']:
         target = (output / item['path']).resolve()
         if output not in target.parents:
