@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--part', default='Terrain_Card_Pawcypress_A')
     parser.add_argument('--grid', type=int, default=8)
     parser.add_argument('--size', type=int, default=256)
+    parser.add_argument('--depth', action='store_true', help='also bake a normalized camera-depth atlas')
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
     if args.grid < 2 or args.size < 16:
         raise ValueError('grid >= 2 and size >= 16 required')
@@ -81,6 +82,35 @@ def main():
     center = Vector(((lower[0] + upper[0]) / 2, (lower[1] + upper[1]) / 2, (lower[2] + upper[2]) / 2))
     radius = max((Vector(tuple(v)) - center).length for v in all_positions)
     scale = radius * 2.15
+    depth_materials = []
+    if args.depth:
+        for obj in objects:
+            original = obj.data.materials[0]
+            depth_mat = original.copy()
+            nodes, links = depth_mat.node_tree.nodes, depth_mat.node_tree.links
+            bsdf = next(node for node in nodes if node.type == 'BSDF_PRINCIPLED')
+            geom = nodes.new('ShaderNodeNewGeometry')
+            dot = nodes.new('ShaderNodeVectorMath')
+            dot.operation = 'DOT_PRODUCT'
+            encode = nodes.new('ShaderNodeMath')
+            encode.operation = 'MULTIPLY_ADD'
+            encode.inputs[1].default_value = 1 / scale
+            emission = nodes.new('ShaderNodeEmission')
+            transparent = nodes.new('ShaderNodeBsdfTransparent')
+            mix = nodes.new('ShaderNodeMixShader')
+            output = next(node for node in nodes if node.type == 'OUTPUT_MATERIAL')
+            links.new(geom.outputs['Position'], dot.inputs[0])
+            links.new(dot.outputs['Value'], encode.inputs[0])
+            links.new(encode.outputs[0], emission.inputs['Color'])
+            alpha = bsdf.inputs['Alpha']
+            if alpha.is_linked:
+                links.new(alpha.links[0].from_socket, mix.inputs[0])
+            else:
+                mix.inputs[0].default_value = alpha.default_value
+            links.new(transparent.outputs[0], mix.inputs[1])
+            links.new(emission.outputs[0], mix.inputs[2])
+            links.new(mix.outputs[0], output.inputs['Surface'])
+            depth_materials.append((obj, original, depth_mat, dot, encode))
     bpy.ops.object.camera_add()
     camera = bpy.context.object
     camera.data.type = 'ORTHO'
@@ -101,6 +131,7 @@ def main():
     bpy.context.object.data.energy = 2.0
     bpy.context.object.rotation_euler = (0.4, -0.5, -0.4)
     atlas = np.zeros((args.grid * args.size, args.grid * args.size, 4), dtype=np.float32)
+    depth_atlas = np.zeros_like(atlas) if args.depth else None
     frames = []
     for row in range(args.grid):
         for col in range(args.grid):
@@ -114,6 +145,25 @@ def main():
             pixels = np.asarray(image.pixels[:], dtype=np.float32).reshape(args.size, args.size, 4)
             bpy.data.images.remove(image)
             atlas[row * args.size:(row + 1) * args.size, col * args.size:(col + 1) * args.size] = pixels
+            if args.depth:
+                for obj, _, depth_mat, dot, encode in depth_materials:
+                    dot.inputs[1].default_value = direction
+                    encode.inputs[2].default_value = 0.5 - center.dot(direction) / scale
+                    obj.data.materials[0] = depth_mat
+                scene.view_settings.view_transform = 'Raw'
+                scene.render.image_settings.color_depth = '16'
+                depth_path = os.path.join(args.out, 'depth_%02d_%02d.png' % (row, col))
+                scene.render.filepath = depth_path
+                bpy.ops.render.render(write_still=True)
+                depth_image = bpy.data.images.load(depth_path, check_existing=False)
+                depth_image.colorspace_settings.name = 'Non-Color'
+                depth_pixels = np.asarray(depth_image.pixels[:], dtype=np.float32).reshape(args.size, args.size, 4)
+                bpy.data.images.remove(depth_image)
+                depth_atlas[row * args.size:(row + 1) * args.size, col * args.size:(col + 1) * args.size] = depth_pixels
+                for obj, original, _, _, _ in depth_materials:
+                    obj.data.materials[0] = original
+                scene.view_settings.view_transform = 'Standard'
+                scene.render.image_settings.color_depth = '8'
             bounds = strip_bounds(pixels[:, :, 3].tolist(), 8, threshold=0.05)
             # The camera-space origin anchors the card when elevation changes.
             root = camera.matrix_world.inverted() @ Vector((0, 0, 0))
@@ -126,6 +176,14 @@ def main():
     image.filepath_raw = os.path.join(args.out, 'atlas.png')
     image.file_format = 'PNG'
     image.save()
+    if args.depth:
+        depth_image = bpy.data.images.new('depth_atlas', width=args.grid * args.size,
+                                          height=args.grid * args.size, alpha=True, float_buffer=True)
+        depth_image.colorspace_settings.name = 'Non-Color'
+        depth_image.pixels.foreach_set(depth_atlas.reshape(-1))
+        scene.view_settings.view_transform = 'Raw'
+        scene.render.image_settings.color_depth = '16'
+        depth_image.save_render(os.path.join(args.out, 'depth_atlas.png'), scene=scene)
     # RealityKit's opacity texture reads the red channel, not source alpha.
     mask = np.ones_like(atlas)
     mask[:, :, :3] = atlas[:, :, 3:4]

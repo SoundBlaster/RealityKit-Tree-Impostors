@@ -6,6 +6,48 @@ from the tree toward the camera, and texture U/V both increase from 0 to 1.
 import math
 
 
+def reproject_depth(xy, view_direction, frame_direction, root_uv, sample_depth, iterations=2):
+    """Project a view-plane ray into a baked frame using normalized depth.
+
+    Both directions point from the object toward the camera in Z-up space;
+    depth is the frame-direction dot product relative to the object origin,
+    measured in the same units as xy. Sampling outside the texture is the
+    caller's responsibility.
+    """
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    def unit(vector):
+        length = math.sqrt(dot(vector, vector))
+        if length < 1e-12:
+            raise ValueError('view directions must be nonzero')
+        return tuple(x / length for x in vector)
+
+    def basis(direction):
+        x, y, _ = direction
+        length = math.hypot(x, y)
+        right = (-y / length, x / length, 0) if length > 1e-8 else (1, 0, 0)
+        up = (direction[1] * right[2] - direction[2] * right[1],
+              direction[2] * right[0] - direction[0] * right[2],
+              direction[0] * right[1] - direction[1] * right[0])
+        return right, up
+
+    view, frame = unit(view_direction), unit(frame_direction)
+    view_right, view_up = basis(view)
+    frame_right, frame_up = basis(frame)
+    point = tuple(xy[0] * r + xy[1] * u for r, u in zip(view_right, view_up))
+    denominator = dot(view, frame)
+    if denominator <= 0.05:
+        raise ValueError('view and frame directions are too far apart')
+    distance = 0.0
+    for _ in range(iterations):
+        position = tuple(p + distance * d for p, d in zip(point, view))
+        uv = (root_uv[0] + dot(position, frame_right), root_uv[1] + dot(position, frame_up))
+        distance = (sample_depth(uv) - dot(point, frame)) / denominator
+    position = tuple(p + distance * d for p, d in zip(point, view))
+    return root_uv[0] + dot(position, frame_right), root_uv[1] + dot(position, frame_up)
+
+
 def direction_to_uv(direction):
     x, y, z = direction
     if z < 0 or abs(x) + abs(y) + abs(z) < 1e-12:

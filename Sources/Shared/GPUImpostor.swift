@@ -7,17 +7,24 @@ import simd
 /// It does not install a game LOD or own camera state.
 enum GPUImpostor {
     static func make(scale: Float, atlasURL: URL, metadataURL: URL, bundle: Bundle = .main,
-                     writesDepth: Bool = true) throws -> (ModelEntity, CustomMaterial) {
+                     writesDepth: Bool = true, depthURL: URL? = nil,
+                     fastDepth: Bool = false) throws -> (ModelEntity, CustomMaterial) {
         guard scale > 0, let device = MTLCreateSystemDefaultDevice() else {
             throw NSError(domain: "Invalid impostor scale or missing Metal device", code: 1)
         }
         let library = try device.makeDefaultLibrary(bundle: bundle)
-        let surface = CustomMaterial.SurfaceShader(named: "treeImpostorSurface", in: library)
+        let surfaceName = depthURL == nil ? "treeImpostorSurface" :
+            (fastDepth ? "treeImpostorDepthFastSurface" : "treeImpostorDepthSurface")
+        let surface = CustomMaterial.SurfaceShader(named: surfaceName, in: library)
         let geometry = CustomMaterial.GeometryModifier(named: "treeImpostorGeometry", in: library)
         var material = try CustomMaterial(surfaceShader: surface, geometryModifier: geometry, lightingModel: .unlit)
         let atlas = try TextureResource.load(contentsOf: atlasURL, options: .init(semantic: .color))
         let metadata = try TextureResource.load(contentsOf: metadataURL, options: .init(semantic: .raw))
         material.baseColor = .init(tint: .white, texture: .init(atlas))
+        if let depthURL {
+            let depth = try TextureResource.load(contentsOf: depthURL, options: .init(semantic: .raw))
+            material.emissiveColor = .init(texture: .init(depth))
+        }
         material.custom = .init(value: [0, 10, 14, scale], texture: .init(metadata))
         material.blending = .transparent(opacity: .init(floatLiteral: 1))
         material.opacityThreshold = 0.25

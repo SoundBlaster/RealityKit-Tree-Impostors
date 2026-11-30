@@ -1,11 +1,29 @@
 import math
 import unittest
 
-from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds
+from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds, reproject_depth
 from build_metadata import metadata_rows
 
 
 class GeometryTests(unittest.TestCase):
+    def test_reprojection_preserves_aligned_view(self):
+        # A parallel view needs no parallax correction even for a deep point.
+        uv = reproject_depth((0.2, 0.1), (0, 1, 0), (0, 1, 0),
+                             (0.5, 0.5), lambda _uv: 0.3)
+        self.assertAlmostEqual(uv[0], 0.7)
+        self.assertAlmostEqual(uv[1], 0.6)
+
+    def test_reprojection_aligns_a_point_at_an_oblique_view(self):
+        # The target point lies 0.3 units along the viewing ray; its depth
+        # projected onto the baked camera is known analytically.
+        diagonal = 1 / math.sqrt(2)
+        frame = (diagonal, diagonal, 0)
+        baked_depth = 0.1 * diagonal
+        uv = reproject_depth((0.2, 0.1), (0, 1, 0), frame,
+                             (0.5, 0.5), lambda _uv: baked_depth)
+        self.assertAlmostEqual(uv[0], 0.5 + 0.5 * diagonal)
+        self.assertAlmostEqual(uv[1], 0.6)
+
     def test_metadata_bounds_round_out_and_empty_rows_stay_empty(self):
         frame = {'row': 0, 'col': 0, 'rootUV': [0.333, 0.7], 'direction': [0.8, 0, 0.6],
                  'stripBoundsPixelsBottomUp': [(1, 98), None] + [None] * 6}

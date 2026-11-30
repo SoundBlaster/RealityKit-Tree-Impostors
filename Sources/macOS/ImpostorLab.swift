@@ -32,6 +32,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var gpuCard: ModelEntity?
     var gpuMode = false
     var gpuInstances = false
+    var snapshotReferenceOnly = false
     var forest: ModelEntity?
     var forestFloor: ModelEntity?
     var forestMode: String?
@@ -183,13 +184,31 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         root.addChild(source)
         try updateView()
         if benchmarkMode != nil { try setupBenchmark(source: source, floor: floor) }
+        if let output = option("--benchmark-snapshot") {
+            guard benchmarkMode != nil else { throw NSError(domain: "Benchmark snapshot requires a benchmark", code: 1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + benchmarkWarmup + 1) { [weak self] in
+                self?.view.snapshot(saveToHDR: false) { image in
+                    guard let image, let tiff = image.tiffRepresentation,
+                          let bitmap = NSBitmapImageRep(data: tiff),
+                          let png = bitmap.representation(using: .png, properties: [:]) else {
+                        NSLog("Benchmark snapshot returned no image")
+                        return
+                    }
+                    do {
+                        try png.write(to: URL(fileURLWithPath: output))
+                        print("BENCHMARK_SNAPSHOT_WRITTEN \(output)")
+                        fflush(stdout)
+                    } catch { NSLog("Benchmark snapshot failed: %@", String(describing: error)) }
+                }
+            }
+        }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
         if let output = option("--forest-snapshots") {
             let mode = option("--snapshot-mode") ?? "gpu"
-            guard ["source", "gpu", "occlusion"].contains(mode), benchmarkMode == nil else {
-                throw NSError(domain: "Snapshots require source, gpu or occlusion mode without a benchmark", code: 1)
+            guard ["source", "gpu", "occlusion", "detail", "reference", "empty"].contains(mode), benchmarkMode == nil else {
+                throw NSError(domain: "Unsupported snapshot mode or active benchmark", code: 1)
             }
             let steps: [Int]
             if let rawStep = option("--snapshot-step") {
@@ -201,10 +220,21 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 steps = [0, 6, 7, 10, 14]
             }
             try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
-            if mode == "occlusion" { try showOcclusionProbe() }
-            else { showForest(mode: mode) }
-            guard forest != nil, forestMode == mode else {
-                throw NSError(domain: "Forest snapshot scene unavailable", code: 1)
+            if mode == "detail" {
+                gpuMode = true
+                if args.contains("--snapshot-isolate-gpu") { originalTree?.isEnabled = false }
+                try updateView()
+                guard gpuCard != nil else { throw NSError(domain: "Detail scene unavailable", code: 1) }
+            } else if mode == "reference" || mode == "empty" {
+                originalTree?.position = [2.2, 0, 0]
+                originalTree?.isEnabled = mode == "reference"
+                snapshotReferenceOnly = true
+            } else {
+                if mode == "occlusion" { try showOcclusionProbe() }
+                else { showForest(mode: mode) }
+                guard forest != nil, forestMode == mode else {
+                    throw NSError(domain: "Forest snapshot scene unavailable", code: 1)
+                }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
                 NSLog("Forest snapshot timed out")
@@ -291,9 +321,12 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         } catch { NSLog("GPU instance diagnostic failed: %@", String(describing: error)) }
     }
     func makeGPUCard() throws -> ModelEntity {
+        let depthURL = CommandLine.arguments.contains("--depth-reprojection")
+            ? try resource("depth_atlas", "png") : nil
         let (entity, mat) = try GPUImpostor.make(scale: atlas.orthoScale,
             atlasURL: resource("atlas", "png"), metadataURL: resource("metadata", "png"),
-            writesDepth: !CommandLine.arguments.contains("--snapshot-no-depth-writes"))
+            writesDepth: !CommandLine.arguments.contains("--snapshot-no-depth-writes"), depthURL: depthURL,
+            fastDepth: CommandLine.arguments.contains("--depth-fast"))
         gpuMaterial = mat
         entity.position = [2.2, 0, 0]
         return entity
@@ -539,6 +572,11 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         }
         let cameraPosition = SIMD3<Float>(sin(angle) * 14, 10, cos(angle) * 14)
         camera.look(at: [0, 2.5, 0], from: cameraPosition, relativeTo: nil)
+        if snapshotReferenceOnly {
+            card?.removeFromParent()
+            gpuCard?.removeFromParent()
+            return
+        }
         let anchor = SIMD3<Float>(2.2, 0, 0)
         if gpuMode {
             card?.removeFromParent()

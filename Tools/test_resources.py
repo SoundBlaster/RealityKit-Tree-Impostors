@@ -40,6 +40,10 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(png_dimensions('atlas.png'), (2048, 2048))
         self.assertEqual(png_dimensions('opacity.png'), (2048, 2048))
         self.assertEqual(png_dimensions('metadata.png'), (8, 128))
+        self.assertEqual(png_dimensions('depth_atlas.png'), (2048, 2048))
+        # Depth is data, not a color texture: keep its precision and coverage.
+        header = (RESOURCES / 'depth_atlas.png').read_bytes()[:26]
+        self.assertEqual((header[24], header[25]), (16, 6))  # 16-bit RGBA
         # Compare uncompressed rows, independently of the zlib version.
         expected = b''.join(b'\x00' + bytes(channel for pixel in row for channel in pixel)
                             for row in metadata_rows(manifest))

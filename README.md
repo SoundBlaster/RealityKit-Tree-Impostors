@@ -84,6 +84,11 @@ PYTHONDONTWRITEBYTECODE=1 python3 Tools/build_metadata.py /path/to/output
 run inside Blender on that output. The shader and metadata layout are currently
 specialized for an 8×8 atlas, 256-pixel tiles and eight strips.
 
+An optional macOS depth-reprojection research mode and its validation results
+are described in [the experiment notes](docs/depth-reprojection.md). It is
+disabled by default because its visual benefit and performance cost are not
+yet favourable in the tested dense scene.
+
 ## Performance and limitations
 
 The macOS demo accepts `--benchmark source|gpu --count N --layout fixed-area`

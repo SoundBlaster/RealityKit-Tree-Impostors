@@ -23,6 +23,8 @@ targets:
         buildPhase: resources
       - path: Resources/metadata.png
         buildPhase: resources
+      - path: Resources/depth_atlas.png
+        buildPhase: resources
       - path: Resources/source_opacity.png
         buildPhase: resources
       - path: Resources/terrain_kit.json
