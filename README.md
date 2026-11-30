@@ -40,6 +40,13 @@ discussed techniques is not evidence of their internal implementation.
    and **Slow orbit** move the camera. **Compare** returns to the close-up;
    **GPU blend** switches the right-hand tree to the three-view GPU shader.
 
+**Landscape** generates a 420×420-unit hilly terrain and plants 50,000 GPU
+impostors, split into spatial batches. Use **Closer**, **Farther**, **Overview**,
+**Ground view**, **Rotate view**, and **Slow orbit** to inspect the scene. The
+landscape is a rendering demo, not a terrain LOD or benchmark. For repeatable
+variants pass `--landscape --landscape-count 50000 --landscape-seed 42` as
+launch arguments (the count is limited to 200,000).
+
 The **TreeImpostorIOS** target contains a separate touch-controlled iOS 26+
 probe; select three or 400 trees and drag to rotate. A Debug build has been
 installed and launched on a physical iPhone Air; visual comparison and

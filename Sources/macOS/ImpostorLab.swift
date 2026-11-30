@@ -38,6 +38,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var forest: ModelEntity?
     var forestFloor: ModelEntity?
     var forestMode: String?
+    var landscape: LandscapeGeometry?
+    var landscapeParts = [ModelEntity]()
+    var landscapeDistance: Float = 180
     var forestCount = 0
     var forestExtent: Float = 47.5
     var comparisonFloor: ModelEntity?
@@ -159,7 +162,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "RealityKit · tree impostor research"
-        view = ARView(frame: NSRect(x: 0, y: 90, width: 1100, height: 630))
+        view = ARView(frame: NSRect(x: 0, y: 130, width: 1100, height: 590))
         view.autoresizingMask = [.width, .height]
         if args.contains("--statistics") { view.debugOptions.insert(.showStatistics) }
         view.environment.background = .color(NSColor(calibratedRed: 0.58, green: 0.72, blue: 0.78, alpha: 1))
@@ -194,6 +197,15 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             control.frame = NSRect(x: CGFloat(5 + index * 155), y: 43, width: 145, height: 32)
             window.contentView?.addSubview(control)
         }
+        for (index, title, action) in [(0, "Landscape", #selector(showLandscape)),
+                                       (1, "Closer", #selector(landscapeCloser)),
+                                       (2, "Farther", #selector(landscapeFarther)),
+                                       (3, "Overview", #selector(landscapeOverview)),
+                                       (4, "Ground view", #selector(landscapeGround))] {
+            let control = NSButton(title: title, target: self, action: action)
+            control.frame = NSRect(x: CGFloat(5 + index * 155), y: 83, width: 145, height: 32)
+            window.contentView?.addSubview(control)
+        }
         view.scene.addAnchor(root)
         root.addChild(camera)
         camera.camera.fieldOfViewInDegrees = 42
@@ -211,6 +223,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         root.addChild(source)
         try updateView()
         if benchmarkMode != nil { try setupBenchmark(source: source, floor: floor) }
+        else if args.contains("--landscape") { showLandscape() }
         if let output = option("--benchmark-snapshot") {
             guard benchmarkMode != nil else { throw NSError(domain: "Benchmark snapshot requires a benchmark", code: 1) }
             DispatchQueue.main.asyncAfter(deadline: .now() + benchmarkWarmup + 1) { [weak self] in
@@ -234,7 +247,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
         if let output = option("--forest-snapshots") {
             let mode = option("--snapshot-mode") ?? "gpu"
-            guard ["source", "gpu", "occlusion", "detail", "reference", "empty"].contains(mode), benchmarkMode == nil else {
+            guard ["source", "gpu", "occlusion", "detail", "reference", "empty", "landscape"].contains(mode), benchmarkMode == nil else {
                 throw NSError(domain: "Unsupported snapshot mode or active benchmark", code: 1)
             }
             let steps: [Int]
@@ -272,6 +285,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 snapshotReferenceOnly = true
             } else {
                 if mode == "occlusion" { try showOcclusionProbe() }
+                else if mode == "landscape" { if forestMode != "landscape" { showLandscape() } }
                 else { showForest(mode: mode) }
                 guard forest != nil, forestMode == mode else {
                     throw NSError(domain: "Forest snapshot scene unavailable", code: 1)
@@ -396,6 +410,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         forest = nil
         forestFloor = nil
         forestMode = nil
+        landscapeParts.removeAll()
         comparisonFloor?.isEnabled = true
         originalTree?.isEnabled = true
         try? updateView()
@@ -484,6 +499,108 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             NSLog("Forest demo failed: %@", String(describing: error))
         }
     }
+
+    @objc func showLandscape() {
+        guard benchmarkMode == nil else { return }
+        guard #available(macOS 26.0, *) else { status.stringValue = "Landscape requires macOS 26"; return }
+        do {
+            let args = CommandLine.arguments
+            func option(_ name: String) -> String? {
+                guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+                return args[i + 1]
+            }
+            let count = option("--landscape-count").flatMap(Int.init) ?? 50_000
+            guard (1...200_000).contains(count) else { throw NSError(domain: "Landscape count must be 1...200000", code: 1) }
+            let terrain = LandscapeGeometry(seed: option("--landscape-seed").flatMap(UInt64.init) ?? 42)
+            let side = terrain.segments + 1
+            let spacing = terrain.extent / Float(terrain.segments)
+            var positions = [SIMD3<Float>]()
+            var normals = [SIMD3<Float>]()
+            var indices = [UInt32]()
+            for z in 0..<side {
+                for x in 0..<side {
+                    let h = terrain.heights[z * side + x]
+                    positions.append([Float(x) * spacing - terrain.extent / 2, h,
+                                      Float(z) * spacing - terrain.extent / 2])
+                    let left = terrain.heights[z * side + max(x - 1, 0)]
+                    let right = terrain.heights[z * side + min(x + 1, side - 1)]
+                    let back = terrain.heights[max(z - 1, 0) * side + x]
+                    let front = terrain.heights[min(z + 1, side - 1) * side + x]
+                    normals.append(simd_normalize([left - right, 2 * spacing, back - front]))
+                    if x < terrain.segments && z < terrain.segments {
+                        let a = UInt32(z * side + x), b = a + 1, c = a + UInt32(side), d = c + 1
+                        indices += [a, c, b, b, c, d]
+                    }
+                }
+            }
+            var descriptor = MeshDescriptor(name: "procedural-landscape")
+            descriptor.positions = .init(positions)
+            descriptor.normals = .init(normals)
+            descriptor.primitives = .triangles(indices)
+            let terrainMesh = try MeshResource.generate(from: [descriptor])
+            let terrainColor = NSColor(calibratedRed: 0.31, green: 0.43, blue: 0.22, alpha: 1)
+            let floor = ModelEntity(mesh: terrainMesh, materials: [SimpleMaterial(color: terrainColor, isMetallic: false)])
+            let treeCard = try makeGPUCard()
+            guard let model = treeCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            let trees = ModelEntity()
+            let chunkCount = 8
+            var chunks = Array(repeating: [SIMD3<Float>](), count: chunkCount * chunkCount)
+            for point in terrain.trees(count: count) {
+                let x = min(Int((point.x / terrain.extent + 0.5) * Float(chunkCount)), chunkCount - 1)
+                let z = min(Int((point.z / terrain.extent + 0.5) * Float(chunkCount)), chunkCount - 1)
+                chunks[z * chunkCount + x].append(point)
+            }
+            var parts = [ModelEntity]()
+            let margin = 3 * atlas.orthoScale
+            for z in 0..<chunkCount {
+                for x in 0..<chunkCount {
+                    let points = chunks[z * chunkCount + x]
+                    guard !points.isEmpty else { continue }
+                    let data = try LowLevelInstanceData(instanceCount: points.count)
+                    data.withMutableTransforms { buffer in
+                        for (index, point) in points.enumerated() {
+                            var matrix = matrix_identity_float4x4
+                            matrix.columns.3 = [point.x, point.y, point.z, 1]
+                            buffer[index] = matrix
+                        }
+                    }
+                    let half = terrain.extent / 2, chunkWidth = terrain.extent / Float(chunkCount)
+                    let xmin = -half + Float(x) * chunkWidth, zmin = -half + Float(z) * chunkWidth
+                    let bounds = BoundingBox(min: [xmin - margin, (terrain.heights.min() ?? 0) - margin, zmin - margin],
+                                             max: [xmin + chunkWidth + margin, (terrain.heights.max() ?? 0) + margin,
+                                                   zmin + chunkWidth + margin])
+                    let part = ModelEntity(mesh: model.mesh, materials: model.materials)
+                    part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: bounds))
+                    trees.addChild(part)
+                    parts.append(part)
+                }
+            }
+            forest?.removeFromParent()
+            forestFloor?.removeFromParent()
+            card?.removeFromParent()
+            gpuCard?.removeFromParent()
+            originalTree?.isEnabled = false
+            comparisonFloor?.isEnabled = false
+            forest = trees
+            forestFloor = floor
+            forestMode = "landscape"
+            forestCount = count
+            landscape = terrain
+            landscapeParts = parts
+            landscapeDistance = 180
+            root.addChild(floor)
+            root.addChild(trees)
+            try updateView()
+        } catch {
+            status.stringValue = "Landscape error: \(error)"
+            NSLog("Landscape failed: %@", String(describing: error))
+        }
+    }
+
+    @objc func landscapeCloser() { landscapeDistance = max(18, landscapeDistance / 1.5); try? updateView() }
+    @objc func landscapeFarther() { landscapeDistance = min(650, landscapeDistance * 1.5); try? updateView() }
+    @objc func landscapeOverview() { landscapeDistance = 500; try? updateView() }
+    @objc func landscapeGround() { landscapeDistance = 24; try? updateView() }
 
     // Deliberately draw the back panel after the foreground impostor. If the
     // impostor writes depth only for covered pixels, the panel is visible
@@ -641,6 +758,21 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         } catch { NSLog("Benchmark serialization failed: %@", String(describing: error)) }
     }
     func updateView() throws {
+        if forestMode == "landscape", let terrain = landscape {
+            let d = landscapeDistance
+            let x = sin(angle) * d, z = cos(angle) * d
+            let target = SIMD3<Float>(0, terrain.heightAt(x: 0, z: 0) + 3, 0)
+            let cameraY = max(target.y + d * 0.65, terrain.heightAt(x: x, z: z) + 6)
+            let cameraPosition = SIMD3<Float>(x, cameraY, z)
+            camera.look(at: target, from: cameraPosition, relativeTo: nil)
+            if var material = gpuMaterial {
+                material.custom.value = [x, cameraY, z, atlas.orthoScale]
+                for part in landscapeParts { part.model?.materials = [material] }
+                gpuMaterial = material
+            }
+            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · seed \(terrain.seed) · rotate or orbit"
+            return
+        }
         if let forestMode {
             let distance: Float = forestMode == "occlusion" ? 14 : max(forestExtent * 1.7, 14)
             let cameraPosition = SIMD3<Float>(sin(angle) * distance, 2.5 + distance * 0.77, cos(angle) * distance)
