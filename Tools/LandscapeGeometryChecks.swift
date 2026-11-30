@@ -34,6 +34,27 @@ import Foundation
                 precondition(abs(terrain.heightAt(x: px, z: pz) - terrain.heights[z * (terrain.segments + 1) + x]) < 0.001)
             }
         }
+        let start = terrain.flightPose(at: 0)
+        let end = terrain.flightPose(at: 70)
+        for axis in 0..<3 {
+            precondition(abs(start.position[axis] - end.position[axis]) < 0.001)
+            precondition(abs(start.target[axis] - end.target[axis]) < 0.001)
+        }
+        let beforeWrap = terrain.flightPose(at: 69.999)
+        let afterWrap = terrain.flightPose(at: 70.001)
+        for axis in 0..<3 {
+            precondition(abs(beforeWrap.position[axis] - afterWrap.position[axis]) < 0.1)
+            precondition(abs(beforeWrap.target[axis] - afterWrap.target[axis]) < 0.1)
+        }
+        for second in stride(from: 0.0, through: 70.0, by: 0.25) {
+            let pose = terrain.flightPose(at: second)
+            precondition(abs(pose.position.x) <= terrain.extent / 2)
+            precondition(abs(pose.position.z) <= terrain.extent / 2)
+            precondition(pose.position.y - terrain.heightAt(x: pose.position.x, z: pose.position.z) >= 6.9)
+            let dx = pose.target.x - pose.position.x, dz = pose.target.z - pose.position.z
+            precondition(dx * dx + dz * dz > 1)
+        }
+        precondition(terrain.flightPose(at: 10).position != start.position)
         print("Landscape geometry: 50,000 roots, bounds and deterministic seeds verified")
     }
 }

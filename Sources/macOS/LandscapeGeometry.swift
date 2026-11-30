@@ -39,6 +39,24 @@ struct LandscapeGeometry {
             : d + (c - d) * (1 - u) + (b - d) * (1 - v)
     }
 
+    /// A closed figure-eight route, with the camera following the terrain.
+    /// Position and heading both agree at the 70-second loop boundary.
+    func flightPose(at seconds: TimeInterval) -> (position: SIMD3<Float>, target: SIMD3<Float>) {
+        let duration: TimeInterval = 70
+        let wrapped = (seconds.truncatingRemainder(dividingBy: duration) + duration)
+            .truncatingRemainder(dividingBy: duration)
+        let phase = Float(wrapped / duration) * 2 * Float.pi
+        let x: Float = 120 * sin(phase)
+        let z: Float = 70 * sin(2 * phase)
+        let dx: Float = 120 * cos(phase)
+        let dz: Float = 140 * cos(2 * phase)
+        let invLength = 1 / sqrt(dx * dx + dz * dz)
+        let lookX = x + dx * invLength * 20
+        let lookZ = z + dz * invLength * 20
+        return (SIMD3<Float>(x, heightAt(x: x, z: z) + 7, z),
+                SIMD3<Float>(lookX, heightAt(x: lookX, z: lookZ) + 3, lookZ))
+    }
+
     func trees(count: Int) -> [SIMD3<Float>] {
         guard count > 0 else { return [] }
         var state = seed

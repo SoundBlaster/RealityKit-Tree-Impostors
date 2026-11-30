@@ -43,6 +43,11 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var landscapeBatches = [(data: LowLevelInstanceData, bounds: BoundingBox)]()
     var landscapeSingleBillboard = CommandLine.arguments.contains("--single-billboard")
     var geometryControl: NSSegmentedControl!
+    var flightButton: NSButton!
+    var flightSubscription: (any Cancellable)?
+    var flightStartedAt: TimeInterval?
+    var flightSnapshotTime: TimeInterval?
+    var flightFrameCount = 0
     var landscapeDistance: Float = 180
     var forestCount = 0
     var forestExtent: Float = 47.5
@@ -217,9 +222,12 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                                        (3, "Overview", #selector(landscapeOverview)),
                                        (4, "Ground view", #selector(landscapeGround))] {
             let control = NSButton(title: title, target: self, action: action)
-            control.frame = NSRect(x: CGFloat(5 + index * 155), y: 83, width: 145, height: 32)
+            control.frame = NSRect(x: CGFloat(5 + index * 130), y: 83, width: 125, height: 32)
             window.contentView?.addSubview(control)
         }
+        flightButton = NSButton(title: "Loop flight", target: self, action: #selector(toggleFlight))
+        flightButton.frame = NSRect(x: 655, y: 83, width: 120, height: 32)
+        window.contentView?.addSubview(flightButton)
         geometryControl = NSSegmentedControl(labels: ["1 billboard", "8 strips"], trackingMode: .selectOne,
                                              target: self, action: #selector(changeLandscapeGeometry))
         geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
@@ -273,6 +281,19 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        if let raw = option("--flight-snapshot-time") {
+            guard args.contains("--forest-snapshots"), forestMode == "landscape",
+                  let time = TimeInterval(raw), time.isFinite, time >= 0 else {
+                throw NSError(domain: "Flight snapshot requires a nonnegative time and landscape scene", code: 1)
+            }
+            flightSnapshotTime = time
+            try updateView()
+        } else if args.contains("--flythrough") {
+            guard forestMode == "landscape", benchmarkMode == nil, !args.contains("--forest-snapshots") else {
+                throw NSError(domain: "Flythrough requires an interactive landscape", code: 1)
+            }
+            startFlight()
+        }
         if args.contains("--snapshot-switch-geometry") {
             guard forestMode == "landscape", args.contains("--forest-snapshots") else {
                 throw NSError(domain: "Geometry switch snapshot requires the landscape scene", code: 1)
@@ -372,6 +393,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         }
     }
     @objc func rotate() {
+        stopFlight()
         angle += .pi / 8
         do { try updateView() } catch { NSLog("View update failed: %@", String(describing: error)) }
     }
@@ -446,6 +468,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     @objc func showComparison() {
         guard benchmarkMode == nil else { return }
+        stopFlight()
         forest?.removeFromParent()
         forestFloor?.removeFromParent()
         forest = nil
@@ -462,6 +485,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
 
     func showForest(mode: String) {
         guard benchmarkMode == nil else { return }
+        stopFlight()
         guard #available(macOS 26.0, *) else { status.stringValue = "Forest mode requires macOS 26"; return }
         do {
             var parts = [(ModelComponent, simd_float4x4)]()
@@ -544,6 +568,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
 
     @objc func showLandscape() {
         guard benchmarkMode == nil else { return }
+        stopFlight()
         guard #available(macOS 26.0, *) else { status.stringValue = "Landscape requires macOS 26"; return }
         do {
             let args = CommandLine.arguments
@@ -678,10 +703,64 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc func landscapeCloser() { landscapeDistance = max(18, landscapeDistance / 1.5); try? updateView() }
-    @objc func landscapeFarther() { landscapeDistance = min(650, landscapeDistance * 1.5); try? updateView() }
-    @objc func landscapeOverview() { landscapeDistance = 500; try? updateView() }
-    @objc func landscapeGround() { landscapeDistance = 24; try? updateView() }
+    @objc func landscapeCloser() { stopFlight(); landscapeDistance = max(18, landscapeDistance / 1.5); try? updateView() }
+    @objc func landscapeFarther() { stopFlight(); landscapeDistance = min(650, landscapeDistance * 1.5); try? updateView() }
+    @objc func landscapeOverview() { stopFlight(); landscapeDistance = 500; try? updateView() }
+    @objc func landscapeGround() { stopFlight(); landscapeDistance = 24; try? updateView() }
+
+    func stopFlight() {
+        flightSubscription?.cancel()
+        flightSubscription = nil
+        flightStartedAt = nil
+        flightSnapshotTime = nil
+        flightButton?.title = "Loop flight"
+    }
+
+    func startFlight() {
+        guard benchmarkMode == nil else { return }
+        if forestMode != "landscape" { showLandscape() }
+        guard forestMode == "landscape" else { return }
+        orbitTimer?.invalidate()
+        orbitTimer = nil
+        stopFlight()
+        flightStartedAt = ProcessInfo.processInfo.systemUptime
+        flightFrameCount = 0
+        flightButton.title = "Stop flight"
+        // Update at RealityKit's scene cadence, with elapsed time rather than
+        // frame counts so the route repeats at the same speed under load.
+        flightSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.flightStartedAt != nil else { return }
+                do {
+                    try self.updateView()
+                    self.flightFrameCount += 1
+                } catch { NSLog("Flight failed: %@", String(describing: error)) }
+            }
+        }
+        try? updateView()
+        if CommandLine.arguments.contains("--flight-live-check") {
+            let initialPosition = camera.position
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, self.flightStartedAt != nil, self.flightFrameCount > 2,
+                      simd_length(self.camera.position - initialPosition) > 1 else {
+                    NSLog("FLIGHT_LIVE_CHECK_FAILED")
+                    exit(1)
+                }
+                print("FLIGHT_LIVE_CHECK_OK frames=\(self.flightFrameCount) distance=\(simd_length(self.camera.position - initialPosition))")
+                fflush(stdout)
+                exit(0)
+            }
+        }
+    }
+
+    @objc func toggleFlight() {
+        if flightStartedAt != nil || flightSnapshotTime != nil {
+            stopFlight()
+            try? updateView()
+        } else {
+            startFlight()
+        }
+    }
 
     // Deliberately draw the back panel after the foreground impostor. If the
     // impostor writes depth only for covered pixels, the panel is visible
@@ -710,6 +789,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     @objc func toggleOrbit() {
         guard benchmarkMode == nil else { return }
+        stopFlight()
         if orbitTimer != nil {
             orbitTimer?.invalidate()
             orbitTimer = nil
@@ -872,19 +952,28 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     func updateView() throws {
         if forestMode == "landscape", let terrain = landscape {
-            let d = landscapeDistance
-            let x = sin(angle) * d, z = cos(angle) * d
-            let target = SIMD3<Float>(0, terrain.heightAt(x: 0, z: 0) + 3, 0)
-            let cameraY = max(target.y + d * 0.65, terrain.heightAt(x: x, z: z) + 6)
-            let cameraPosition = SIMD3<Float>(x, cameraY, z)
+            let cameraPosition: SIMD3<Float>
+            let target: SIMD3<Float>
+            if let elapsed = flightSnapshotTime ?? flightStartedAt.map({ ProcessInfo.processInfo.systemUptime - $0 }) {
+                let pose = terrain.flightPose(at: elapsed)
+                cameraPosition = pose.position
+                target = pose.target
+            } else {
+                let d = landscapeDistance
+                let x = sin(angle) * d, z = cos(angle) * d
+                target = SIMD3<Float>(0, terrain.heightAt(x: 0, z: 0) + 3, 0)
+                let cameraY = max(target.y + d * 0.65, terrain.heightAt(x: x, z: z) + 6)
+                cameraPosition = SIMD3<Float>(x, cameraY, z)
+            }
             camera.look(at: target, from: cameraPosition, relativeTo: nil)
             if var material = gpuMaterial {
-                material.custom.value = [x, cameraY, z, atlas.orthoScale]
+                material.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
                 for part in landscapeParts { part.model?.materials = [material] }
                 gpuMaterial = material
             }
             let geometry = landscapeSingleBillboard ? "1 billboard" : "8 strips"
-            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · \(geometry) · seed \(terrain.seed) · rotate or orbit"
+            let motion = flightStartedAt != nil || flightSnapshotTime != nil ? "loop flight" : "rotate or orbit"
+            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · \(geometry) · seed \(terrain.seed) · \(motion)"
             return
         }
         if let forestMode {

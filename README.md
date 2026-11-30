@@ -44,7 +44,9 @@ discussed techniques is not evidence of their internal implementation.
 impostors, split into spatial batches. Use **Closer**, **Farther**, **Overview**,
 **Ground view**, **Rotate view**, and **Slow orbit** to inspect the scene. Use
 **1 billboard / 8 strips** to switch geometry without changing the camera,
-terrain, or tree placements. The landscape is a rendering demo, not a terrain LOD or benchmark. For repeatable
+terrain, or tree placements. **Loop flight** flies a continuous 70-second
+figure-eight over the terrain; press **Stop flight** to return to manual views.
+The landscape is a rendering demo, not a terrain LOD or benchmark. For repeatable
 variants pass `--landscape --landscape-count 50000 --landscape-seed 42` as
 launch arguments (the count is limited to 200,000). Use `--single-billboard` to
 render each tree as one fitted rectangle instead of eight strips; both variants
