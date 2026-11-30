@@ -40,6 +40,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var forestMode: String?
     var landscape: LandscapeGeometry?
     var landscapeParts = [ModelEntity]()
+    var landscapeBatches = [(data: LowLevelInstanceData, bounds: BoundingBox)]()
+    var landscapeSingleBillboard = CommandLine.arguments.contains("--single-billboard")
+    var geometryControl: NSSegmentedControl!
     var landscapeDistance: Float = 180
     var forestCount = 0
     var forestExtent: Float = 47.5
@@ -217,6 +220,12 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             control.frame = NSRect(x: CGFloat(5 + index * 155), y: 83, width: 145, height: 32)
             window.contentView?.addSubview(control)
         }
+        geometryControl = NSSegmentedControl(labels: ["1 billboard", "8 strips"], trackingMode: .selectOne,
+                                             target: self, action: #selector(changeLandscapeGeometry))
+        geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
+        geometryControl.frame = NSRect(x: 780, y: 83, width: 300, height: 32)
+        geometryControl.autoresizingMask = [.minXMargin]
+        window.contentView?.addSubview(geometryControl)
         view.scene.addAnchor(root)
         root.addChild(camera)
         camera.camera.fieldOfViewInDegrees = 42
@@ -264,6 +273,17 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        if args.contains("--snapshot-switch-geometry") {
+            guard forestMode == "landscape", args.contains("--forest-snapshots") else {
+                throw NSError(domain: "Geometry switch snapshot requires the landscape scene", code: 1)
+            }
+            let expectedSingle = !landscapeSingleBillboard
+            geometryControl.selectedSegment = expectedSingle ? 0 : 1
+            changeLandscapeGeometry()
+            guard landscapeSingleBillboard == expectedSingle else {
+                throw NSError(domain: "Landscape geometry switch failed", code: 1)
+            }
+        }
         if args.contains("--benchmark-landscape") { startLandscapeBenchmark(preset: option("--landscape-preset") ?? "default") }
         if let output = option("--forest-snapshots") {
             let mode = option("--snapshot-mode") ?? "gpu"
@@ -395,7 +415,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             try updateView()
         } catch { NSLog("GPU instance diagnostic failed: %@", String(describing: error)) }
     }
-    func makeGPUCard() throws -> ModelEntity {
+    func makeGPUCard(singleBillboard: Bool? = nil) throws -> ModelEntity {
         let depthURL = CommandLine.arguments.contains("--depth-reprojection")
             ? try resource("depth_atlas", "png") : nil
         let (entity, material) = try GPUImpostor.make(scale: atlas.orthoScale,
@@ -406,7 +426,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             focusedView: CommandLine.arguments.contains("--focused-view"),
             alphaDither: CommandLine.arguments.contains("--alpha-dither"),
             alphaBlend: CommandLine.arguments.contains("--alpha-blend"),
-            singleBillboard: CommandLine.arguments.contains("--single-billboard"))
+            singleBillboard: singleBillboard ?? CommandLine.arguments.contains("--single-billboard"))
         var mat = material
         let args = CommandLine.arguments
         if let index = args.firstIndex(of: "--opacity-threshold") {
@@ -432,6 +452,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         forestFloor = nil
         forestMode = nil
         landscapeParts.removeAll()
+        landscapeBatches.removeAll()
         comparisonFloor?.isEnabled = true
         originalTree?.isEnabled = true
         try? updateView()
@@ -561,7 +582,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             let terrainMesh = try MeshResource.generate(from: [descriptor])
             let terrainColor = NSColor(calibratedRed: 0.31, green: 0.43, blue: 0.22, alpha: 1)
             let floor = ModelEntity(mesh: terrainMesh, materials: [SimpleMaterial(color: terrainColor, isMetallic: false)])
-            let treeCard = try makeGPUCard()
+            let treeCard = try makeGPUCard(singleBillboard: landscapeSingleBillboard)
             guard let model = treeCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
             let trees = ModelEntity()
             let chunkCount = 8
@@ -572,6 +593,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 chunks[z * chunkCount + x].append(point)
             }
             var parts = [ModelEntity]()
+            var batches = [(data: LowLevelInstanceData, bounds: BoundingBox)]()
             let margin = 3 * atlas.orthoScale
             for z in 0..<chunkCount {
                 for x in 0..<chunkCount {
@@ -594,6 +616,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                     part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: bounds))
                     trees.addChild(part)
                     parts.append(part)
+                    batches.append((data, bounds))
                 }
             }
             forest?.removeFromParent()
@@ -608,6 +631,8 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             forestCount = count
             landscape = terrain
             landscapeParts = parts
+            landscapeBatches = batches
+            geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
             landscapeDistance = 180
             root.addChild(floor)
             root.addChild(trees)
@@ -615,6 +640,41 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         } catch {
             status.stringValue = "Landscape error: \(error)"
             NSLog("Landscape failed: %@", String(describing: error))
+        }
+    }
+
+    @objc func changeLandscapeGeometry() {
+        guard benchmarkMode == nil else { return }
+        let single = geometryControl.selectedSegment == 0
+        if forestMode != "landscape" {
+            landscapeSingleBillboard = single
+            showLandscape()
+            return
+        }
+        guard single != landscapeSingleBillboard else { return }
+        let previousMaterial = gpuMaterial
+        do {
+            let card = try makeGPUCard(singleBillboard: single)
+            guard let model = card.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            let trees = ModelEntity()
+            var parts = [ModelEntity]()
+            for batch in landscapeBatches {
+                let part = ModelEntity(mesh: model.mesh, materials: model.materials)
+                part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: batch.data, bounds: batch.bounds))
+                trees.addChild(part)
+                parts.append(part)
+            }
+            forest?.removeFromParent()
+            forest = trees
+            landscapeParts = parts
+            landscapeSingleBillboard = single
+            root.addChild(trees)
+            try updateView()
+        } catch {
+            gpuMaterial = previousMaterial
+            geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
+            status.stringValue = "Geometry switch error: \(error)"
+            NSLog("Geometry switch failed: %@", String(describing: error))
         }
     }
 
@@ -823,7 +883,8 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 for part in landscapeParts { part.model?.materials = [material] }
                 gpuMaterial = material
             }
-            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · seed \(terrain.seed) · rotate or orbit"
+            let geometry = landscapeSingleBillboard ? "1 billboard" : "8 strips"
+            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · \(geometry) · seed \(terrain.seed) · rotate or orbit"
             return
         }
         if let forestMode {
