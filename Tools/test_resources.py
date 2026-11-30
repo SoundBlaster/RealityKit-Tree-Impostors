@@ -5,6 +5,7 @@ import unittest
 import zlib
 
 from build_metadata import metadata_rows
+from prepare_fir_fixture import prepare
 
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'Resources'
@@ -33,6 +34,15 @@ def png_scanlines(name):
 
 
 class ResourceTests(unittest.TestCase):
+    def test_fir_fixture_selects_one_tree_and_rejects_unexpected_transforms(self):
+        scene = {'nodes': [{'name': 'other'}, {'name': 'fir_tree_01_a_LOD0'}],
+                 'scenes': [{'nodes': [0, 1]}]}
+        result = prepare(scene)
+        self.assertEqual(result['scenes'][0]['nodes'], [1])
+        self.assertEqual(result['nodes'][1]['scale'], [0.24, 0.24, 0.24])
+        with self.assertRaises(ValueError):
+            prepare(result)
+
     def test_atlas_matches_shader_layout_and_metadata(self):
         manifest = json.loads((RESOURCES / 'manifest.json').read_text())
         self.assertEqual((manifest['grid'], manifest['tileSize']), (8, 256))
@@ -40,6 +50,10 @@ class ResourceTests(unittest.TestCase):
         self.assertEqual(png_dimensions('atlas.png'), (2048, 2048))
         self.assertEqual(png_dimensions('opacity.png'), (2048, 2048))
         self.assertEqual(png_dimensions('metadata.png'), (8, 128))
+        self.assertEqual(png_dimensions('depth_atlas.png'), (2048, 2048))
+        # Depth is data, not a color texture: keep its precision and coverage.
+        header = (RESOURCES / 'depth_atlas.png').read_bytes()[:26]
+        self.assertEqual((header[24], header[25]), (16, 6))  # 16-bit RGBA
         # Compare uncompressed rows, independently of the zlib version.
         expected = b''.join(b'\x00' + bytes(channel for pixel in row for channel in pixel)
                             for row in metadata_rows(manifest))

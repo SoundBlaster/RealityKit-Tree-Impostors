@@ -1,0 +1,146 @@
+{
+  "description": "Single exploratory Debug runs; see depth-reprojection.md for conditions and limits. Metrics are update intervals, not GPU time.",
+  "system": {
+    "chip": "Apple M4 Pro",
+    "memoryBytes": 25769803776,
+    "macOS": "27.0 (26A428)"
+  },
+  "builds": {
+    "baseline_and_two_samples": {
+      "executableSha256": "abc39664bf3326c337e7c77a2df176f26f6fac7e3c513010b15b372a7f1b1d7a",
+      "metalLibrarySha256": "7bdbc3e029d52da99da438390ebb910cba341519263381a2961b2b25abde8af2"
+    },
+    "one_sample": {
+      "executableSha256": "abc39664bf3326c337e7c77a2df176f26f6fac7e3c513010b15b372a7f1b1d7a",
+      "metalLibrarySha256": "e704d9819dffbc88f15c4bcf9deddccae130737e315f81c72944ddad29fdff28"
+    }
+  },
+  "runs": {
+    "baseline_20000": {
+      "batchSize": 16384,
+      "configuredBatches": 2,
+      "configuredInstances": 20000,
+      "displayScale": 2,
+      "frameIntervalMsMax": 10.33554133027792,
+      "frameIntervalMsMedian": 8.327208459377289,
+      "frameIntervalMsP95": 9.983458556234837,
+      "layout": "fixed-area",
+      "measurementSeconds": 10.006719708333549,
+      "mode": "gpu",
+      "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+      "samples": 1201,
+      "samplesOver16_67ms": 0,
+      "samplesOver33_33ms": 0,
+      "viewportPoints": [
+        1100,
+        630
+      ],
+      "warmupSeconds": 5
+    },
+    "baseline_100000": {
+      "batchSize": 16384,
+      "configuredBatches": 7,
+      "configuredInstances": 100000,
+      "displayScale": 2,
+      "frameIntervalMsMax": 20.87249979376793,
+      "frameIntervalMsMedian": 17.038000747561455,
+      "frameIntervalMsP95": 19.458042457699776,
+      "layout": "fixed-area",
+      "measurementSeconds": 10.003911708333362,
+      "mode": "gpu",
+      "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+      "samples": 583,
+      "samplesOver16_67ms": 372,
+      "samplesOver33_33ms": 0,
+      "viewportPoints": [
+        1100,
+        630
+      ],
+      "warmupSeconds": 5
+    },
+    "two_samples_20000": {
+      "batchSize": 16384,
+      "configuredBatches": 2,
+      "configuredInstances": 20000,
+      "displayScale": 2,
+      "frameIntervalMsMax": 26.17516741156578,
+      "frameIntervalMsMedian": 20.177999511361122,
+      "frameIntervalMsP95": 22.788042202591896,
+      "layout": "fixed-area",
+      "measurementSeconds": 10.016960250000011,
+      "mode": "gpu",
+      "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+      "samples": 494,
+      "samplesOver16_67ms": 494,
+      "samplesOver33_33ms": 0,
+      "viewportPoints": [
+        1100,
+        630
+      ],
+      "warmupSeconds": 5
+    },
+    "two_samples_100000": {
+      "batchSize": 16384,
+      "configuredBatches": 7,
+      "configuredInstances": 100000,
+      "displayScale": 2,
+      "frameIntervalMsMax": 160.42324900627136,
+      "frameIntervalMsMedian": 129.09866869449615,
+      "frameIntervalMsP95": 149.0124613046646,
+      "layout": "fixed-area",
+      "measurementSeconds": 10.096833166666329,
+      "mode": "gpu",
+      "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+      "samples": 79,
+      "samplesOver16_67ms": 79,
+      "samplesOver33_33ms": 79,
+      "viewportPoints": [
+        1100,
+        630
+      ],
+      "warmupSeconds": 5
+    },
+    "one_sample_20000": {
+      "batchSize": 16384,
+      "configuredBatches": 2,
+      "configuredInstances": 20000,
+      "displayScale": 2,
+      "frameIntervalMsMax": 18.674790859222412,
+      "frameIntervalMsMedian": 14.971833676099777,
+      "frameIntervalMsP95": 16.991667449474335,
+      "layout": "fixed-area",
+      "measurementSeconds": 10.01211612499992,
+      "mode": "gpu",
+      "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+      "samples": 666,
+      "samplesOver16_67ms": 47,
+      "samplesOver33_33ms": 0,
+      "viewportPoints": [
+        1100,
+        630
+      ],
+      "warmupSeconds": 5
+    },
+    "one_sample_100000": {
+      "batchSize": 16384,
+      "configuredBatches": 7,
+      "configuredInstances": 100000,
+      "displayScale": 2,
+      "frameIntervalMsMax": 109.12328958511353,
+      "frameIntervalMsMedian": 96.99695557355881,
+      "frameIntervalMsP95": 106.09191656112671,
+      "layout": "fixed-area",
+      "measurementSeconds": 10.04359362499963,
+      "mode": "gpu",
+      "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+      "samples": 104,
+      "samplesOver16_67ms": 104,
+      "samplesOver33_33ms": 104,
+      "viewportPoints": [
+        1100,
+        630
+      ],
+      "warmupSeconds": 5
+    }
+  }
+}

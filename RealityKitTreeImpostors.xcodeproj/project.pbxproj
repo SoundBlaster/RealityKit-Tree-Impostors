@@ -7,9 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A11700000000000000000001 /* LandscapeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11700000000000000000002 /* LandscapeGeometry.swift */; };
 		0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */; };
 		0F4F4784BAFD5A571FE82541 /* terrain_kit.json in Resources */ = {isa = PBXBuildFile; fileRef = 5E26F0E1570E4B9004737E08 /* terrain_kit.json */; };
 		2856B87E7797D4682AEF8D2A /* source_opacity.png in Resources */ = {isa = PBXBuildFile; fileRef = 29DCDA3C976006C8466AB41E /* source_opacity.png */; };
+		29A51E053DD4A4121022737C /* depth_atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = DB5BE52C7BEA5F90D7AD77D1 /* depth_atlas.png */; };
 		324DEF64893A38C0404AA4AF /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
 		3B8AFB96114D2F951455EC91 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
 		6F8CF79A6081E54F80966C42 /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
@@ -27,6 +29,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A11700000000000000000002 /* LandscapeGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeGeometry.swift; sourceTree = "<group>"; };
 		05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUImpostor.swift; sourceTree = "<group>"; };
 		29DCDA3C976006C8466AB41E /* source_opacity.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = source_opacity.png; sourceTree = "<group>"; };
 		2AF4F15EC213AC63B55240B0 /* TreeImpostorIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TreeImpostorIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -40,6 +43,7 @@
 		B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TreeImpostorMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorMobileProbe.swift; sourceTree = "<group>"; };
 		C88CAE1EC5B8A50E02ED554B /* Impostor.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Impostor.metal; sourceTree = "<group>"; };
+		DB5BE52C7BEA5F90D7AD77D1 /* depth_atlas.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = depth_atlas.png; sourceTree = "<group>"; };
 		F6A7D80810C9013747F759F4 /* terrain_kit.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = terrain_kit.bin; sourceTree = "<group>"; };
 		FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorLab.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -50,6 +54,7 @@
 			children = (
 				4E46B7ECD56483B34741C10E /* atlas.png */,
 				49C6F18AFE62D9D02105D74F /* card_paw.png */,
+				DB5BE52C7BEA5F90D7AD77D1 /* depth_atlas.png */,
 				99248021FF95C1F72EE6B241 /* manifest.json */,
 				6946BAED32DB388BE3AAB516 /* metadata.png */,
 				3B0CB9BB711220490644C073 /* opacity.png */,
@@ -73,6 +78,7 @@
 			isa = PBXGroup;
 			children = (
 				FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */,
+				A11700000000000000000002 /* LandscapeGeometry.swift */,
 			);
 			name = macOS;
 			path = Sources/macOS;
@@ -186,6 +192,7 @@
 			files = (
 				9E23D85170C8322A2FC39F9C /* atlas.png in Resources */,
 				E973465DED0680653065DCA4 /* card_paw.png in Resources */,
+				29A51E053DD4A4121022737C /* depth_atlas.png in Resources */,
 				3B8AFB96114D2F951455EC91 /* manifest.json in Resources */,
 				324DEF64893A38C0404AA4AF /* metadata.png in Resources */,
 				C39BA0D1C6F82BB9042D72B0 /* opacity.png in Resources */,
@@ -225,6 +232,7 @@
 				FCF0A69A5271EC4DF5618AC6 /* GPUImpostor.swift in Sources */,
 				887B08872A90101BF554A1B3 /* Impostor.metal in Sources */,
 				0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */,
+				A11700000000000000000001 /* LandscapeGeometry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -41,6 +41,27 @@ inline Selection select(float2 encoded) {
     return s;
 }
 
+inline Selection selectNearest(float2 encoded) {
+    Selection s = select(encoded);
+    int2 tile = s.weights.x >= s.weights.y && s.weights.x >= s.weights.z ? s.a :
+        (s.weights.y >= s.weights.z ? s.b : s.c);
+    s.a = tile; s.b = tile; s.c = tile;
+    s.weights = float3(1, 0, 0);
+    return s;
+}
+
+inline Selection selectFocused(float2 encoded) {
+    Selection s = select(encoded);
+    s.weights *= s.weights;
+    s.weights /= max(s.weights.x + s.weights.y + s.weights.z, 1e-6);
+    return s;
+}
+
+inline Selection selectMode(float2 encoded, int mode) {
+    return mode == 1 ? selectNearest(encoded) :
+        (mode == 2 ? selectFocused(encoded) : select(encoded));
+}
+
 inline uint frameIndex(int2 tile) { return uint(tile.y * grid + tile.x); }
 inline float2 root(texture2d<half> metadata, int2 tile) {
     return float2(metadata.read(uint2(0, frameIndex(tile) * 2 + 1)).rg);
@@ -54,6 +75,49 @@ inline float viewCos(float2 encoded) {
     float2 xy = float2(ab.x + ab.y, ab.x - ab.y) * 0.5;
     float z = max(0.0, 1.0 - abs(xy.x) - abs(xy.y));
     return max(length(xy) / max(length(float3(xy, z)), 1e-6), 0.05);
+}
+
+// Convert a center-sampled atlas coordinate back into RealityKit Y-up space.
+inline float3 decodeDirection(float2 encoded) {
+    float2 ab = encoded * 2.0 - 1.0;
+    float2 xy = float2(ab.x + ab.y, ab.x - ab.y) * 0.5;
+    float z = max(0.0, 1.0 - abs(xy.x) - abs(xy.y));
+    return normalize(float3(xy.x, z, -xy.y));
+}
+
+inline float3 horizontalRight(float3 direction) {
+    float3 right = cross(float3(0, 1, 0), direction);
+    return dot(right, right) < 1e-8 ? float3(1, 0, 0) : normalize(right);
+}
+
+inline float2 depthReproject(float2 xy, float3 view, int2 tile, float2 rootUV,
+                             float centerHeight, texture2d<half> depth, float2 fallback, int iterations) {
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::none);
+    float3 frame = decodeDirection((float2(tile) + 0.5) / float(grid));
+    float denominator = dot(view, frame);
+    if (denominator <= 0.05) return fallback;
+    float3 viewRight = horizontalRight(view);
+    float3 viewUp = normalize(cross(view, viewRight));
+    float3 frameRight = horizontalRight(frame);
+    float3 frameUp = normalize(cross(frame, frameRight));
+    float3 base = viewRight * xy.x + viewUp * xy.y;
+    float distance = 0.0;
+    float2 local = fallback;
+    for (int iteration = 0; iteration < 2; ++iteration) {
+        if (iteration >= iterations) break;
+        float3 point = base + view * distance;
+        local = rootUV + float2(dot(point, frameRight), dot(point, frameUp));
+        if (any(local < 0.0) || any(local > 1.0)) return fallback;
+        float tileSize = float(depth.get_width()) / float(grid);
+        float2 uv = (float2(tile) + clamp(local, 0.5 / tileSize, 1.0 - 0.5 / tileSize)) / float(grid);
+        uv.y = 1.0 - uv.y;
+        half4 sample = depth.sample(linear, uv);
+        if (sample.a < half(0.9)) return fallback;
+        float measured = float(sample.r) - 0.5 + centerHeight * frame.y;
+        distance = (measured - dot(base, frame)) / denominator;
+    }
+    float3 point = base + view * distance;
+    return rootUV + float2(dot(point, frameRight), dot(point, frameUp));
 }
 
 inline void growBounds(texture2d<half> metadata, int2 tile, float weight,
@@ -71,10 +135,18 @@ inline void growBounds(texture2d<half> metadata, int2 tile, float weight,
         }
     }
 }
+
+inline void growVerticalBounds(texture2d<half> metadata, int2 tile, float weight,
+                               float cosine, thread float &bottom, thread float &top) {
+    if (weight <= 0.00001) return;
+    float ratio = max(frameCos(metadata, tile) / cosine, 0.00001);
+    float rootY = root(metadata, tile).y;
+    bottom = min(bottom, -rootY / ratio);
+    top = max(top, (1.0 - rootY) / ratio);
+}
 }
 
-[[visible]]
-void treeImpostorGeometry(realitykit::geometry_parameters params) {
+inline void positionTree(realitykit::geometry_parameters params, int mode, bool single = false) {
     using namespace impostor;
     float4 camera = params.uniforms().custom_parameter();
     float scale = abs(camera.w);
@@ -91,20 +163,25 @@ void treeImpostorGeometry(realitykit::geometry_parameters params) {
     else right = normalize(right);
     float3 up = normalize(cross(dir, right));
     float2 encoded = encode(dir);
-    Selection s = select(encoded);
+    Selection s = selectMode(encoded, mode);
     float2 identity = params.geometry().uv0();
     int band = clamp(int(round(identity.y)), 0, 7);
     int corner = clamp(int(round(identity.x)), 0, 3);
-    float y0 = planeBottom + float(band) * (planeHeight / 8.0);
-    float y1 = y0 + planeHeight / 8.0;
-    float left = 1.0, rightEdge = -1.0;
     float cosine = viewCos(encoded);
+    float bottom = planeBottom, top = planeBottom + planeHeight;
+    growVerticalBounds(metadata, s.a, s.weights.x, cosine, bottom, top);
+    growVerticalBounds(metadata, s.b, s.weights.y, cosine, bottom, top);
+    growVerticalBounds(metadata, s.c, s.weights.z, cosine, bottom, top);
+    float y0 = single ? bottom : bottom + float(band) * ((top - bottom) / 8.0);
+    float y1 = single ? top : y0 + (top - bottom) / 8.0;
+    float left = 1.0, rightEdge = -1.0;
     growBounds(metadata, s.a, s.weights.x, y0, y1, cosine, left, rightEdge);
     growBounds(metadata, s.b, s.weights.y, y0, y1, cosine, left, rightEdge);
     growBounds(metadata, s.c, s.weights.z, y0, y1, cosine, left, rightEdge);
     if (rightEdge < left) { left = 0; rightEdge = 0; }
     // One texel of conservative padding avoids clipping antialiasing.
-    left -= 1.0 / 256.0; rightEdge += 1.0 / 256.0;
+    float tileSize = float(params.textures().base_color().get_width()) / float(grid);
+    left -= 1.0 / tileSize; rightEdge += 1.0 / tileSize;
     float x = (corner == 0 || corner == 3) ? left : rightEdge;
     float y = corner < 2 ? y0 : y1;
     float3 target = origin + (right * x + up * y) * scale;
@@ -114,21 +191,47 @@ void treeImpostorGeometry(realitykit::geometry_parameters params) {
 }
 
 [[visible]]
-void treeImpostorSurface(realitykit::surface_parameters params) {
+void treeImpostorGeometry(realitykit::geometry_parameters params) { positionTree(params, 0); }
+
+[[visible]]
+void treeImpostorNearestGeometry(realitykit::geometry_parameters params) { positionTree(params, 1); }
+
+[[visible]]
+void treeImpostorFocusedGeometry(realitykit::geometry_parameters params) { positionTree(params, 2); }
+
+// The comparison baseline covers the union of the same eight strip bounds
+// with one rectangle. It uses the identical atlas and surface shader.
+[[visible]]
+void treeImpostorSingleGeometry(realitykit::geometry_parameters params) { positionTree(params, 0, true); }
+[[visible]]
+void treeImpostorNearestSingleGeometry(realitykit::geometry_parameters params) { positionTree(params, 1, true); }
+[[visible]]
+void treeImpostorFocusedSingleGeometry(realitykit::geometry_parameters params) { positionTree(params, 2, true); }
+
+inline void shadeTree(realitykit::surface_parameters params, int depthIterations, int mode,
+                      bool dither = false, bool softAlpha = false) {
     using namespace impostor;
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::none);
-    Selection s = select(params.geometry().color().xy);
+    Selection s = selectMode(params.geometry().color().xy, mode);
     float2 xy = params.geometry().uv0();
     auto metadata = params.textures().custom();
     auto atlas = params.textures().base_color();
     int2 tiles[3] = {s.a, s.b, s.c};
     float cosine = viewCos(params.geometry().color().xy);
+    float3 view = decodeDirection(params.geometry().color().xy);
+    float centerHeight = float(metadata.read(uint2(0, 1)).b);
     half4 result = half4(0);
     for (int i = 0; i < 3; ++i) {
+        if (s.weights[i] <= 0.0) continue;
         float ratio = frameCos(metadata, tiles[i]) / cosine;
         float2 local = float2(xy.x, xy.y * ratio) + root(metadata, tiles[i]);
+        if (depthIterations > 0) {
+            local = depthReproject(xy, view, tiles[i], root(metadata, tiles[i]),
+                                   centerHeight, params.textures().emissive_color(), local, depthIterations);
+        }
         bool inside = all(local >= 0.0) && all(local <= 1.0);
-        float2 safe = clamp(local, 0.5 / 256.0, 1.0 - 0.5 / 256.0);
+        float tileSize = float(atlas.get_width()) / float(grid);
+        float2 safe = clamp(local, 0.5 / tileSize, 1.0 - 0.5 / tileSize);
         float2 atlasUV = (float2(tiles[i]) + safe) / float(grid);
         // Direct Metal texture coordinates have the opposite vertical origin
         // to RealityKit's built-in material path used by the CPU reference.
@@ -142,7 +245,44 @@ void treeImpostorSurface(realitykit::surface_parameters params) {
     params.surface().set_emissive_color(result.rgb / max(result.a, half(0.0001)));
     // CustomMaterial does not automatically apply its opacity threshold.
     // Discard uncovered fragments so they cannot write card-shaped depth.
-    const half cutoff = half(params.material_constants().opacity_threshold());
+    float tileSize = float(atlas.get_width()) / float(grid);
+    float2 cell = floor(xy * tileSize);
+    float noise = fract(52.9829189 * fract(dot(cell, float2(0.06711056, 0.00583715))));
+    const half cutoff = softAlpha ? half(1.0 / 255.0) :
+        (dither ? half(noise) : half(params.material_constants().opacity_threshold()));
     if (result.a <= cutoff) discard_fragment();
-    params.surface().set_opacity(half(1));
+    params.surface().set_opacity(softAlpha ? result.a : half(1));
 }
+
+[[visible]]
+void treeImpostorSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 0); }
+
+[[visible]]
+void treeImpostorDepthSurface(realitykit::surface_parameters params) { shadeTree(params, 2, 0); }
+
+[[visible]]
+void treeImpostorDepthFastSurface(realitykit::surface_parameters params) { shadeTree(params, 1, 0); }
+
+[[visible]]
+void treeImpostorNearestSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 1); }
+
+[[visible]]
+void treeImpostorNearestDepthSurface(realitykit::surface_parameters params) { shadeTree(params, 2, 1); }
+
+[[visible]]
+void treeImpostorNearestDepthFastSurface(realitykit::surface_parameters params) { shadeTree(params, 1, 1); }
+
+[[visible]]
+void treeImpostorFocusedSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 2); }
+
+[[visible]]
+void treeImpostorFocusedDitherSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 2, true); }
+
+[[visible]]
+void treeImpostorFocusedBlendSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 2, false, true); }
+
+[[visible]]
+void treeImpostorFocusedDepthSurface(realitykit::surface_parameters params) { shadeTree(params, 2, 2); }
+
+[[visible]]
+void treeImpostorFocusedDepthFastSurface(realitykit::surface_parameters params) { shadeTree(params, 1, 2); }

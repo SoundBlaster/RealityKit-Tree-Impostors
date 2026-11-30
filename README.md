@@ -40,6 +40,26 @@ discussed techniques is not evidence of their internal implementation.
    and **Slow orbit** move the camera. **Compare** returns to the close-up;
    **GPU blend** switches the right-hand tree to the three-view GPU shader.
 
+**Landscape** generates a 420×420-unit hilly terrain and plants 50,000 GPU
+impostors, split into spatial batches. Use **Closer**, **Farther**, **Overview**,
+**Ground view**, **Rotate view**, and **Slow orbit** to inspect the scene. Use
+**1 billboard / 8 strips** to switch geometry without changing the camera,
+terrain, or tree placements. **Loop flight** flies a continuous 70-second
+figure-eight over the terrain; press **Stop flight** to return to manual views.
+The landscape is a rendering demo, not a terrain LOD or benchmark. For repeatable
+variants pass `--landscape --landscape-count 50000 --landscape-seed 42` as
+launch arguments (the count is limited to 200,000). Use `--single-billboard` to
+render each tree as one fitted rectangle instead of eight strips; both variants
+use the same atlas, surface shader, placement, and spatial chunks. For an
+instrumented comparison, use `--benchmark-landscape --landscape-preset
+ground` (or `overview`) and add `--single-billboard` for the rectangle. The
+reported SceneEvents.Update intervals include display synchronization and are
+not direct GPU timings or guaranteed presented-frame intervals. Use
+`--benchmark-flight --warmup 8 --duration 70` to measure one complete moving
+camera route; optional Metal HUD logs can be analyzed with
+`Tools/analyze_flight_hud.py`. See [benchmark notes](docs/benchmarks.md) for
+measurement conditions and limitations.
+
 The **TreeImpostorIOS** target contains a separate touch-controlled iOS 26+
 probe; select three or 400 trees and drag to rotate. A Debug build has been
 installed and launched on a physical iPhone Air; visual comparison and
@@ -82,7 +102,22 @@ PYTHONDONTWRITEBYTECODE=1 python3 Tools/build_metadata.py /path/to/output
 
 `Tools/verify_bake.py`, `verify_gpu_bounds.py`, and `analyze_transitions.py`
 run inside Blender on that output. The shader and metadata layout are currently
-specialized for an 8×8 atlas, 256-pixel tiles and eight strips.
+specialized for an 8×8 atlas and eight strips; the shader derives tile size
+from the texture. The bundled atlas uses 256-pixel tiles; the optional complex
+tree experiment also checks 512-pixel tiles.
+
+An optional macOS depth-reprojection research mode and its validation results
+are described in [the experiment notes](docs/depth-reprojection.md). It is
+disabled by default because its visual benefit and performance cost are not
+yet favourable in the tested dense scene.
+
+The separate [complex CC0 tree fixture](docs/rich-tree-fixture.md) can be
+downloaded and baked to investigate a more intricate canopy without adding its
+large source mesh to this repository.
+An optional [fir fixture](docs/fir-tree-fixture.md) provides a high-detail
+conifer and its separate needle opacity map for further experiments.
+The [satoyama reference notes](docs/satoyama-reference.md) compare techniques
+from a user-supplied Godot experiment with this implementation.
 
 ## Performance and limitations
 

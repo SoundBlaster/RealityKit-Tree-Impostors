@@ -64,3 +64,94 @@ the repeated runs in the table. At 200,000 source trees the scene went blank
 despite the overlay reporting submitted geometry; the cause is unknown and
 that source result is excluded. A visible 200,000-impostor probe reported
 about 39 FPS, but another viewer was briefly present during its warmup.
+
+## Landscape: one rectangle versus eight strips (30 November 2026)
+
+The procedural landscape uses the same terrain, fixed seed, 64 spatial chunks,
+focused view selection, surface shader, opacity threshold and Poly Haven fir
+fixture in both variants. The single-rectangle geometry encloses the union of
+strip bounds; the strip variant uses eight fitted rectangles. Each view was
+measured serially in an unminimized 1100×590-point window at scale 2 on the
+Apple M4 Pro, macOS 27.0, Debug build, after 8 s warmup and for 15 s. A very
+small identical camera pulse kept the scene active. Ground and overview are the
+same presets as the interactive demo. The 200k case packs four times as many
+instances into the same 420×420-unit area and is a stress case.
+
+The table records each run; slash-separated values are individual runs, not
+averages. Cadence is the number of `SceneEvents.Update` samples divided by the
+measurement duration. These are neither GPU times nor guaranteed presented
+FPS; display sync, frame pacing, shader compilation and other system workload
+can affect them.
+
+| Configured trees and view | Geometry | Median interval, ms | p95 interval, ms | Updates/s |
+| --- | --- | --- | --- | --- |
+| 50k ground | single | 8.33 / 8.33 | 11.34 / 9.84 | 114.5 / 119.7 |
+| 50k ground | eight strips | 8.33 / 8.33 | 9.65 / 9.39 | 119.7 / 119.9 |
+| 50k overview | single | 8.33 / 8.51 / 8.33 | 9.89 / 17.98 / 17.79 | 119.6 / 95.9 / 101.2 |
+| 50k overview | eight strips | 8.33 / 8.33 / 11.74 | 10.17 / 9.49 / 23.16 | 119.0 / 118.5 / 73.8 |
+| 200k ground stress | single | 15.03 / 22.66 | 21.28 / 32.32 | 68.4 / 45.5 |
+| 200k ground stress | eight strips | 14.25 / 21.30 | 21.55 / 28.98 | 70.8 / 48.5 |
+
+Both 50k ground medians hit approximately the 120 Hz display interval. The
+200k strip medians were lower in both runs, but the large drift across runs
+and variability in the overview measurements prevent a reliable general
+speedup claim. The cause of the drift was not measured. GPU time and overdraw
+counters are needed to attribute it or compare the techniques independently of
+frame pacing. A visual check of same-angle ground snapshots showed no obvious
+clipping, and RGB PSNR was 51–53 dB; this is not proof of identical motion at
+all angles.
+
+[Raw records](landscape-comparison-results.json) preserve all 14 runs,
+including the slow runs and measured binary/library hashes. The old logger
+erroneously labeled landscape chunks as batchSize 16384; actual chunks had
+variable sizes, and the logger was corrected after collecting these records.
+To reproduce, use the fixture documented in [the fir notes](fir-tree-fixture.md)
+and run `--benchmark-landscape --focused-view --landscape-preset ground`
+with and without `--single-billboard`. Set `--landscape-count 200000` for the
+stress case, and use `--warmup 8 --duration 15`. Repeat in alternating order;
+do not minimize the window or run the variants concurrently.
+
+## Moving camera: full-route comparison (30 November 2026)
+
+The same 50k fir landscape was tested with one rectangle and eight strips, on a
+70-second terrain-following route with a phase reset after eight seconds of
+warmup. Four serial runs used ABBA order (strips, single, single, strips), with
+RealityKit statistics and the Metal Performance HUD both enabled. The window
+was 1100×590 points at scale 2, on an Apple M4 Pro with macOS 27.0, Debug.
+Thermal-state raw values were 0 at both ends of every run. Per-10-second
+RealityKit intervals and the exact command-buffer hashes are in the [records](flight-comparison-results.json).
+
+| Order | Geometry | Scene updates/s | Scene interval p95 | HUD FPS | Mean HUD GPU time | Estimated HUD coverage |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | eight strips | 118.6 | 9.48 ms | 119.75 | 5.716 ms | 78.3% |
+| 2 | single | 85.8 | 31.24 ms | 119.75 | 6.170 ms | 37.9% |
+| 3 | single | 119.6 | 9.14 ms | 119.67 | 5.975 ms | 98.3% |
+| 4 | eight strips | 119.4 | 9.52 ms | 119.47 | 5.789 ms | 98.4% |
+
+The slow single run was not reproduced by the next run. Its cause was not
+established. `SceneEvents.Update` cadence is not guaranteed displayed FPS;
+the Metal HUD data describes presented-frame intervals and GPU command-buffer
+time only for logged frames. The HUD log has gaps in the first two runs: the
+low-coverage FPS and GPU figures are **partial samples**, not full-route
+averages, and cannot explain the slow scene updates. In the two near-complete
+HUD samples both variants were display-limited around 120 FPS; strips averaged
+0.186 ms less GPU time. With one near-complete sample per variant, this is an
+observation rather than a reliable speedup claim or an overdraw measurement.
+
+HUD logs were collected with `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1` and
+summarized with `Tools/analyze_flight_hud.py`. To avoid including warmup or
+post-measurement frames, the analyzer discards the first and last HUD batches
+inside the measurement markers. Coverage is estimated as the sum of retained
+present intervals divided by the measured duration. Small disagreements in
+consecutive HUD frame counters are reported instead of silently deduplicated;
+missing frames are not imputed. The complete logs remain on the test machine,
+and their SHA-256 hashes are included in the records. The incomplete attempt
+stopped at the user's request before this series is excluded.
+
+To reproduce, use the external fir fixture documented in [the fir notes](fir-tree-fixture.md),
+set the two HUD environment variables above, and run the app with
+`--benchmark-flight --focused-view --statistics --warmup 8 --duration 70`.
+Add `--single-billboard` for the rectangle. Run serially in ABBA order and keep
+the window visible; the executable prints measurement markers and a
+`BENCHMARK_JSON` object. [Apple's Metal HUD documentation](https://developer.apple.com/documentation/xcode/monitoring-your-metal-apps-graphics-performance)
+describes its logged frame intervals and GPU time.

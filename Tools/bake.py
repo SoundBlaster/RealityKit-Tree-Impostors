@@ -14,73 +14,183 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from geometry import uv_to_direction, strip_bounds
+from geometry import uv_to_direction, strip_bounds, ground_pivot_offset, anchor_camera_frame
+
+
+def gltf_source(path, pivot_xy=(0.0, 0.0), object_name=None, alpha_mask=None):
+    """Import a multi-material glTF fixture without changing its source files."""
+    bpy.ops.import_scene.gltf(filepath=os.path.abspath(path))
+    objects = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
+    if not objects:
+        raise ValueError('glTF contains no mesh')
+    if object_name is not None:
+        matching = [obj for obj in objects if obj.name == object_name]
+        if len(matching) != 1:
+            raise ValueError(f'expected exactly one glTF mesh named {object_name!r}')
+        for obj in objects:
+            if obj not in matching:
+                bpy.data.objects.remove(obj, do_unlink=True)
+        objects = matching
+    bpy.context.view_layer.update()
+    corners = [obj.matrix_world @ Vector(corner) for obj in objects for corner in obj.bound_box]
+    lower = tuple(min(v[i] for v in corners) for i in range(3))
+    upper = tuple(max(v[i] for v in corners) for i in range(3))
+    offset = Vector(ground_pivot_offset(lower[2], pivot_xy))
+    roots = set()
+    mask_applied = False
+    for obj in objects:
+        root = obj
+        while root.parent is not None:
+            root = root.parent
+        roots.add(root)
+    for root in roots:
+        root.location += offset
+    bpy.context.view_layer.update()
+    corners = [obj.matrix_world @ Vector(corner) for obj in objects for corner in obj.bound_box]
+    for obj in objects:
+        for slot in obj.material_slots:
+            original = slot.material
+            if original is None or original.node_tree is None:
+                raise ValueError('glTF mesh requires node materials')
+            material = original.copy()
+            bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+            if bsdf is None:
+                raise ValueError('glTF material requires Principled BSDF')
+            base, emission = bsdf.inputs['Base Color'], bsdf.inputs['Emission Color']
+            if base.is_linked:
+                link = base.links[0]
+                material.node_tree.links.new(link.from_socket, emission)
+                material.node_tree.links.remove(link)
+            else:
+                emission.default_value = base.default_value
+            bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
+            bsdf.inputs['Emission Strength'].default_value = 1
+            if alpha_mask and original.name == alpha_mask[0]:
+                mask = material.node_tree.nodes.new('ShaderNodeTexImage')
+                mask.image = bpy.data.images.load(os.path.abspath(alpha_mask[1]), check_existing=True)
+                mask.image.colorspace_settings.name = 'Non-Color'
+                material.node_tree.links.new(mask.outputs['Color'], bsdf.inputs['Alpha'])
+                material.surface_render_method = 'DITHERED'
+                mask_applied = True
+            slot.material = material
+    if alpha_mask and not mask_applied:
+        raise ValueError(f'alpha mask material {alpha_mask[0]!r} not found in selected source')
+    tris = sum(sum(len(face.vertices) - 2 for face in obj.data.polygons) for obj in objects)
+    return objects, np.array([tuple(v) for v in corners]), tris
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--kit', required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--kit')
+    source.add_argument('--gltf', help='glTF 2.0 tree fixture; its dependent files must be present')
+    parser.add_argument('--pivot-xy', type=float, nargs=2, default=(0.0, 0.0), metavar=('X', 'Y'),
+                        help='glTF ground pivot in imported Blender world coordinates (default: authored origin)')
+    parser.add_argument('--object', help='name of a single glTF mesh to bake')
+    parser.add_argument('--alpha-mask', nargs=2, metavar=('MATERIAL', 'PNG'),
+                        help='attach a grayscale opacity map to a named glTF material')
     parser.add_argument('--out', required=True)
     parser.add_argument('--part', default='Terrain_Card_Pawcypress_A')
     parser.add_argument('--grid', type=int, default=8)
     parser.add_argument('--size', type=int, default=256)
+    parser.add_argument('--depth', action='store_true', help='also bake a normalized camera-depth atlas')
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
     if args.grid < 2 or args.size < 16:
         raise ValueError('grid >= 2 and size >= 16 required')
+    if not args.gltf and (args.object or args.alpha_mask):
+        raise ValueError('--object and --alpha-mask require --gltf')
     os.makedirs(args.out, exist_ok=True)
-    with open(os.path.join(args.kit, 'terrain_kit.json')) as f:
-        kit = json.load(f)
-    with open(os.path.join(args.kit, 'terrain_kit.bin'), 'rb') as f:
-        raw = f.read()
-    vertices = np.frombuffer(raw, dtype='<f4', count=kit['vertexCount'] * 8).reshape(-1, 8)
-    indices = np.frombuffer(raw, dtype='<u4', count=kit['indexCount'], offset=kit['vertexCount'] * 32)
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
-    objects = []
-    for number, sub in enumerate(kit['parts'][args.part]):
-        v = vertices[sub['vertexStart']:sub['vertexStart'] + sub['vertexCount']]
-        idx = indices[sub['indexStart']:sub['indexStart'] + sub['indexCount']].reshape(-1, 3)
-        mesh = bpy.data.meshes.new('source_mesh_' + str(number))
-        mesh.from_pydata(v[:, :3].tolist(), [], idx.tolist())
-        mesh.update()
-        layer = mesh.uv_layers.new(name='UVMap')
-        for loop in mesh.loops:
-            layer.data[loop.index].uv = v[loop.vertex_index, 6:8]
-        obj = bpy.data.objects.new('source_' + str(number), mesh)
-        bpy.context.collection.objects.link(obj)
-        objects.append(obj)
-        source = kit['materials'][sub['material']]
-        material = bpy.data.materials.new('kit_' + source['name'])
-        bsdf = material.node_tree.nodes.get('Principled BSDF')
-        bsdf.inputs['Base Color'].default_value = (*source['color'], 1)
-        bsdf.inputs['Roughness'].default_value = source['roughness']
-        if source['texture']:
-            tex = material.node_tree.nodes.new('ShaderNodeTexImage')
-            tex.image = bpy.data.images.load(os.path.join(args.kit, source['texture']), check_existing=True)
-            # Bake the source albedo without scene lighting; otherwise the
-            # directional light darkens back-facing cards before RealityKit
-            # even receives the impostor. The viewer uses an unlit material.
-            bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
-            material.node_tree.links.new(tex.outputs['Color'], bsdf.inputs['Emission Color'])
-            bsdf.inputs['Emission Strength'].default_value = 1
-            if source['alphaClip']:
-                material.node_tree.links.new(tex.outputs['Alpha'], bsdf.inputs['Alpha'])
-                material.surface_render_method = 'DITHERED'
-                source_pixels = np.asarray(tex.image.pixels[:], dtype=np.float32).reshape(tex.image.size[1], tex.image.size[0], 4)
-                source_mask = np.ones_like(source_pixels)
-                source_mask[:, :, :3] = source_pixels[:, :, 3:4]
-                mask = bpy.data.images.new('source_opacity', width=tex.image.size[0], height=tex.image.size[1], alpha=False)
-                mask.pixels.foreach_set(source_mask.reshape(-1))
-                mask.filepath_raw = os.path.join(args.out, 'source_opacity.png')
-                mask.file_format = 'PNG'
-                mask.save()
-        mesh.materials.append(material)
-    all_positions = np.vstack([vertices[s['vertexStart']:s['vertexStart'] + s['vertexCount'], :3]
-                               for s in kit['parts'][args.part]])
+    if args.gltf:
+        objects, all_positions, source_triangles = gltf_source(args.gltf, args.pivot_xy, args.object, args.alpha_mask)
+    else:
+        with open(os.path.join(args.kit, 'terrain_kit.json')) as f:
+            kit = json.load(f)
+        with open(os.path.join(args.kit, 'terrain_kit.bin'), 'rb') as f:
+            raw = f.read()
+        vertices = np.frombuffer(raw, dtype='<f4', count=kit['vertexCount'] * 8).reshape(-1, 8)
+        indices = np.frombuffer(raw, dtype='<u4', count=kit['indexCount'], offset=kit['vertexCount'] * 32)
+        objects = []
+        for number, sub in enumerate(kit['parts'][args.part]):
+            v = vertices[sub['vertexStart']:sub['vertexStart'] + sub['vertexCount']]
+            idx = indices[sub['indexStart']:sub['indexStart'] + sub['indexCount']].reshape(-1, 3)
+            mesh = bpy.data.meshes.new('source_mesh_' + str(number))
+            mesh.from_pydata(v[:, :3].tolist(), [], idx.tolist())
+            mesh.update()
+            layer = mesh.uv_layers.new(name='UVMap')
+            for loop in mesh.loops:
+                layer.data[loop.index].uv = v[loop.vertex_index, 6:8]
+            obj = bpy.data.objects.new('source_' + str(number), mesh)
+            bpy.context.collection.objects.link(obj)
+            objects.append(obj)
+            source = kit['materials'][sub['material']]
+            material = bpy.data.materials.new('kit_' + source['name'])
+            bsdf = material.node_tree.nodes.get('Principled BSDF')
+            bsdf.inputs['Base Color'].default_value = (*source['color'], 1)
+            bsdf.inputs['Roughness'].default_value = source['roughness']
+            if source['texture']:
+                tex = material.node_tree.nodes.new('ShaderNodeTexImage')
+                tex.image = bpy.data.images.load(os.path.join(args.kit, source['texture']), check_existing=True)
+                # Bake the source albedo without scene lighting; otherwise the
+                # directional light darkens back-facing cards before RealityKit
+                # even receives the impostor. The viewer uses an unlit material.
+                bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
+                material.node_tree.links.new(tex.outputs['Color'], bsdf.inputs['Emission Color'])
+                bsdf.inputs['Emission Strength'].default_value = 1
+                if source['alphaClip']:
+                    material.node_tree.links.new(tex.outputs['Alpha'], bsdf.inputs['Alpha'])
+                    material.surface_render_method = 'DITHERED'
+                    source_pixels = np.asarray(tex.image.pixels[:], dtype=np.float32).reshape(tex.image.size[1], tex.image.size[0], 4)
+                    source_mask = np.ones_like(source_pixels)
+                    source_mask[:, :, :3] = source_pixels[:, :, 3:4]
+                    mask = bpy.data.images.new('source_opacity', width=tex.image.size[0], height=tex.image.size[1], alpha=False)
+                    mask.pixels.foreach_set(source_mask.reshape(-1))
+                    mask.filepath_raw = os.path.join(args.out, 'source_opacity.png')
+                    mask.file_format = 'PNG'
+                    mask.save()
+            mesh.materials.append(material)
+        all_positions = np.vstack([vertices[s['vertexStart']:s['vertexStart'] + s['vertexCount'], :3]
+                                   for s in kit['parts'][args.part]])
+        source_triangles = sum(s['indexCount'] for s in kit['parts'][args.part]) // 3
     lower, upper = all_positions.min(axis=0), all_positions.max(axis=0)
-    center = Vector(((lower[0] + upper[0]) / 2, (lower[1] + upper[1]) / 2, (lower[2] + upper[2]) / 2))
-    radius = max((Vector(tuple(v)) - center).length for v in all_positions)
+    if args.gltf:
+        anchored_center, radius = anchor_camera_frame(lower, upper)
+        center = Vector(anchored_center)
+    else:
+        center = Vector(((lower[0] + upper[0]) / 2, (lower[1] + upper[1]) / 2, (lower[2] + upper[2]) / 2))
+        radius = max((Vector(tuple(v)) - center).length for v in all_positions)
     scale = radius * 2.15
+    depth_materials = []
+    if args.depth:
+        for obj in objects:
+            for slot in obj.material_slots:
+                original = slot.material
+                depth_mat = original.copy()
+                nodes, links = depth_mat.node_tree.nodes, depth_mat.node_tree.links
+                bsdf = next(node for node in nodes if node.type == 'BSDF_PRINCIPLED')
+                geom = nodes.new('ShaderNodeNewGeometry')
+                dot = nodes.new('ShaderNodeVectorMath')
+                dot.operation = 'DOT_PRODUCT'
+                encode = nodes.new('ShaderNodeMath')
+                encode.operation = 'MULTIPLY_ADD'
+                encode.inputs[1].default_value = 1 / scale
+                emission = nodes.new('ShaderNodeEmission')
+                transparent = nodes.new('ShaderNodeBsdfTransparent')
+                mix = nodes.new('ShaderNodeMixShader')
+                output = next(node for node in nodes if node.type == 'OUTPUT_MATERIAL')
+                links.new(geom.outputs['Position'], dot.inputs[0])
+                links.new(dot.outputs['Value'], encode.inputs[0])
+                links.new(encode.outputs[0], emission.inputs['Color'])
+                alpha = bsdf.inputs['Alpha']
+                if alpha.is_linked:
+                    links.new(alpha.links[0].from_socket, mix.inputs[0])
+                else:
+                    mix.inputs[0].default_value = alpha.default_value
+                links.new(transparent.outputs[0], mix.inputs[1])
+                links.new(emission.outputs[0], mix.inputs[2])
+                links.new(mix.outputs[0], output.inputs['Surface'])
+                depth_materials.append((slot, original, depth_mat, dot, encode))
     bpy.ops.object.camera_add()
     camera = bpy.context.object
     camera.data.type = 'ORTHO'
@@ -101,6 +211,7 @@ def main():
     bpy.context.object.data.energy = 2.0
     bpy.context.object.rotation_euler = (0.4, -0.5, -0.4)
     atlas = np.zeros((args.grid * args.size, args.grid * args.size, 4), dtype=np.float32)
+    depth_atlas = np.zeros_like(atlas) if args.depth else None
     frames = []
     for row in range(args.grid):
         for col in range(args.grid):
@@ -114,6 +225,25 @@ def main():
             pixels = np.asarray(image.pixels[:], dtype=np.float32).reshape(args.size, args.size, 4)
             bpy.data.images.remove(image)
             atlas[row * args.size:(row + 1) * args.size, col * args.size:(col + 1) * args.size] = pixels
+            if args.depth:
+                for slot, _, depth_mat, dot, encode in depth_materials:
+                    dot.inputs[1].default_value = direction
+                    encode.inputs[2].default_value = 0.5 - center.dot(direction) / scale
+                    slot.material = depth_mat
+                scene.view_settings.view_transform = 'Raw'
+                scene.render.image_settings.color_depth = '16'
+                depth_path = os.path.join(args.out, 'depth_%02d_%02d.png' % (row, col))
+                scene.render.filepath = depth_path
+                bpy.ops.render.render(write_still=True)
+                depth_image = bpy.data.images.load(depth_path, check_existing=False)
+                depth_image.colorspace_settings.name = 'Non-Color'
+                depth_pixels = np.asarray(depth_image.pixels[:], dtype=np.float32).reshape(args.size, args.size, 4)
+                bpy.data.images.remove(depth_image)
+                depth_atlas[row * args.size:(row + 1) * args.size, col * args.size:(col + 1) * args.size] = depth_pixels
+                for slot, original, _, _, _ in depth_materials:
+                    slot.material = original
+                scene.view_settings.view_transform = 'Standard'
+                scene.render.image_settings.color_depth = '8'
             bounds = strip_bounds(pixels[:, :, 3].tolist(), 8, threshold=0.05)
             # The camera-space origin anchors the card when elevation changes.
             root = camera.matrix_world.inverted() @ Vector((0, 0, 0))
@@ -126,6 +256,14 @@ def main():
     image.filepath_raw = os.path.join(args.out, 'atlas.png')
     image.file_format = 'PNG'
     image.save()
+    if args.depth:
+        depth_image = bpy.data.images.new('depth_atlas', width=args.grid * args.size,
+                                          height=args.grid * args.size, alpha=True, float_buffer=True)
+        depth_image.colorspace_settings.name = 'Non-Color'
+        depth_image.pixels.foreach_set(depth_atlas.reshape(-1))
+        scene.view_settings.view_transform = 'Raw'
+        scene.render.image_settings.color_depth = '16'
+        depth_image.save_render(os.path.join(args.out, 'depth_atlas.png'), scene=scene)
     # RealityKit's opacity texture reads the red channel, not source alpha.
     mask = np.ones_like(atlas)
     mask[:, :, :3] = atlas[:, :, 3:4]
@@ -134,10 +272,16 @@ def main():
     mask_image.filepath_raw = os.path.join(args.out, 'opacity.png')
     mask_image.file_format = 'PNG'
     mask_image.save()
+    manifest = {'part': os.path.basename(args.gltf) if args.gltf else args.part,
+                'grid': args.grid, 'tileSize': args.size, 'frameOrigin': 'bottom-left',
+                'orthoScale': scale, 'centerHeight': center.z, 'frames': frames,
+                'sourceTriangles': source_triangles}
+    if args.gltf:
+        manifest['sourcePivotXY'] = list(args.pivot_xy)
+        if args.object:
+            manifest['sourceObject'] = args.object
     with open(os.path.join(args.out, 'manifest.json'), 'w') as f:
-        json.dump({'part': args.part, 'grid': args.grid, 'tileSize': args.size,
-                   'frameOrigin': 'bottom-left', 'orthoScale': scale, 'centerHeight': center.z, 'frames': frames,
-                   'sourceTriangles': sum(s['indexCount'] for s in kit['parts'][args.part]) // 3}, f, indent=2)
+        json.dump(manifest, f, indent=2)
     print('ATLAS COMPLETE', args.out, flush=True)
 
 

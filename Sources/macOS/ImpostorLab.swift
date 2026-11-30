@@ -11,7 +11,7 @@ struct Atlas: Decodable {
         let row: Int, col: Int
         let direction: [Float], stripBoundsPixelsBottomUp: [[Int]?], rootUV: [Float]
     }
-    let grid: Int, tileSize: Int, orthoScale: Float, frames: [Frame]
+    let grid: Int, tileSize: Int, sourceTriangles: Int, orthoScale: Float, frames: [Frame]
 }
 struct Kit: Decodable {
     struct Sub: Decodable { let material, vertexStart, vertexCount, indexStart, indexCount: Int }
@@ -32,9 +32,25 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var gpuCard: ModelEntity?
     var gpuMode = false
     var gpuInstances = false
+    var snapshotReferenceOnly = false
+    var snapshotAngleStart: Float = 0.8
+    var snapshotAngleStep: Float = .pi / 8
     var forest: ModelEntity?
     var forestFloor: ModelEntity?
     var forestMode: String?
+    var landscape: LandscapeGeometry?
+    var landscapeParts = [ModelEntity]()
+    var landscapeBatches = [(data: LowLevelInstanceData, bounds: BoundingBox)]()
+    var landscapeSingleBillboard = CommandLine.arguments.contains("--single-billboard")
+    var geometryControl: NSSegmentedControl!
+    var flightButton: NSButton!
+    var flightSubscription: (any Cancellable)?
+    var flightStartedAt: TimeInterval?
+    var flightSnapshotTime: TimeInterval?
+    var flightFrameCount = 0
+    var landscapeDistance: Float = 180
+    var forestCount = 0
+    var forestExtent: Float = 47.5
     var comparisonFloor: ModelEntity?
     var benchmarkEntities = [ModelEntity]()
     var originalTree: Entity?
@@ -46,6 +62,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var updateSubscription: (any Cancellable)?
     var warmupStart: TimeInterval?
     var benchmarkSamples = [Double]()
+    var flightBenchmarkStarted = false
+    var flightBenchmarkBins = [[Double]]()
+    var benchmarkThermalStart = 0
     var benchmarkMode: String?
     var benchmarkCount = 0
     var benchmarkActive = false
@@ -53,6 +72,8 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var benchmarkDuration: TimeInterval = 10
     var benchmarkLayout = "expanded"
     var benchmarkBatchSize = 16_384
+    var fixtureDirectory: URL?
+    var fixtureReference: URL?
 
     static func main() {
         let app = NSApplication.shared
@@ -64,12 +85,22 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         withExtendedLifetime(delegate) { app.run() }
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        do { try setup() } catch {
-            NSLog("Impostor lab failed: %@", String(describing: error))
-            NSApplication.shared.terminate(nil)
+        Task { @MainActor in
+            do { try await setup() } catch {
+                NSLog("Impostor lab failed: %@", String(describing: error))
+                if CommandLine.arguments.contains("--forest-snapshots") || CommandLine.arguments.contains("--benchmark-landscape") || CommandLine.arguments.contains("--benchmark-flight") { exit(1) }
+                NSApplication.shared.terminate(nil)
+            }
         }
     }
     func resource(_ name: String, _ ext: String) throws -> URL {
+        if let fixtureDirectory, ["manifest", "atlas", "opacity", "metadata", "depth_atlas"].contains(name) {
+            let url = fixtureDirectory.appendingPathComponent("\(name).\(ext)")
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                throw NSError(domain: "ImpostorLab missing fixture \(url.path)", code: 1)
+            }
+            return url
+        }
         guard let url = Bundle.main.url(forResource: name, withExtension: ext) else {
             throw NSError(domain: "ImpostorLab missing \(name).\(ext)", code: 1)
         }
@@ -96,11 +127,19 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         if #available(macOS 15.0, *) { mat.faceCulling = .none }
         return mat
     }
-    func setup() throws {
+    @MainActor
+    func setup() async throws {
         let args = CommandLine.arguments
         func option(_ name: String) -> String? {
             guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
             return args[i + 1]
+        }
+        if let path = option("--fixture-dir") {
+            guard let reference = option("--fixture-reference") else {
+                throw NSError(domain: "Fixture requires --fixture-reference", code: 1)
+            }
+            fixtureDirectory = URL(fileURLWithPath: path, isDirectory: true)
+            fixtureReference = URL(fileURLWithPath: reference)
         }
         benchmarkMode = option("--benchmark")
         if let benchmarkMode {
@@ -129,12 +168,25 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 benchmarkBatchSize = size
             }
         }
+        if args.contains("--benchmark-landscape") || args.contains("--benchmark-flight") {
+            guard benchmarkMode == nil, !args.contains("--forest-snapshots"),
+                  !(args.contains("--benchmark-landscape") && args.contains("--benchmark-flight")),
+                  !args.contains("--flythrough") else {
+                throw NSError(domain: "Landscape benchmark conflicts with other benchmark or snapshot mode", code: 1)
+            }
+            if let text = option("--warmup"), let seconds = Double(text), (5...60).contains(seconds) {
+                benchmarkWarmup = seconds
+            }
+            if let text = option("--duration"), let seconds = Double(text), (5...120).contains(seconds) {
+                benchmarkDuration = seconds
+            }
+        }
         atlas = try JSONDecoder().decode(Atlas.self, from: Data(contentsOf: resource("manifest", "json")))
         cardMaterial = try impostorMaterial(colorURL: resource("atlas", "png"), maskURL: resource("opacity", "png"))
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 720),
                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "RealityKit · tree impostor research"
-        view = ARView(frame: NSRect(x: 0, y: 90, width: 1100, height: 630))
+        view = ARView(frame: NSRect(x: 0, y: 130, width: 1100, height: 590))
         view.autoresizingMask = [.width, .height]
         if args.contains("--statistics") { view.debugOptions.insert(.showStatistics) }
         view.environment.background = .color(NSColor(calibratedRed: 0.58, green: 0.72, blue: 0.78, alpha: 1))
@@ -151,7 +203,10 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         orbitButton.frame = NSRect(x: 780, y: 43, width: 145, height: 32)
         orbitButton.autoresizingMask = [.minXMargin]
         window.contentView?.addSubview(orbitButton)
-        let gpuButton = NSButton(title: "GPU blend", target: self, action: #selector(toggleGPU))
+        let viewLabel = args.contains("--focused-view") ? "GPU focused" :
+            (args.contains("--nearest-view") ? "GPU nearest" : "GPU blend")
+        let gpuButton = NSButton(title: viewLabel,
+                                 target: self, action: #selector(toggleGPU))
         gpuButton.frame = NSRect(x: 625, y: 43, width: 145, height: 32)
         gpuButton.autoresizingMask = [.minXMargin]
         window.contentView?.addSubview(gpuButton)
@@ -166,6 +221,24 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             control.frame = NSRect(x: CGFloat(5 + index * 155), y: 43, width: 145, height: 32)
             window.contentView?.addSubview(control)
         }
+        for (index, title, action) in [(0, "Landscape", #selector(showLandscape)),
+                                       (1, "Closer", #selector(landscapeCloser)),
+                                       (2, "Farther", #selector(landscapeFarther)),
+                                       (3, "Overview", #selector(landscapeOverview)),
+                                       (4, "Ground view", #selector(landscapeGround))] {
+            let control = NSButton(title: title, target: self, action: action)
+            control.frame = NSRect(x: CGFloat(5 + index * 130), y: 83, width: 125, height: 32)
+            window.contentView?.addSubview(control)
+        }
+        flightButton = NSButton(title: "Loop flight", target: self, action: #selector(toggleFlight))
+        flightButton.frame = NSRect(x: 655, y: 83, width: 120, height: 32)
+        window.contentView?.addSubview(flightButton)
+        geometryControl = NSSegmentedControl(labels: ["1 billboard", "8 strips"], trackingMode: .selectOne,
+                                             target: self, action: #selector(changeLandscapeGeometry))
+        geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
+        geometryControl.frame = NSRect(x: 780, y: 83, width: 300, height: 32)
+        geometryControl.autoresizingMask = [.minXMargin]
+        window.contentView?.addSubview(geometryControl)
         view.scene.addAnchor(root)
         root.addChild(camera)
         camera.camera.fieldOfViewInDegrees = 42
@@ -177,22 +250,77 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         floor.position.y = -0.03
         root.addChild(floor)
         comparisonFloor = floor
-        let source = try sourceTree()
+        let source = try await sourceTree()
         originalTree = source
         source.position = [-2.2, 0, 0]
         root.addChild(source)
         try updateView()
         if benchmarkMode != nil { try setupBenchmark(source: source, floor: floor) }
+        else if args.contains("--landscape") || args.contains("--benchmark-landscape") || args.contains("--benchmark-flight") {
+            showLandscape()
+            guard forestMode == "landscape" else { throw NSError(domain: "Landscape scene unavailable", code: 1) }
+            if let preset = option("--landscape-preset") {
+                guard ["ground", "overview"].contains(preset) else { throw NSError(domain: "Unknown landscape preset", code: 1) }
+                landscapeDistance = preset == "ground" ? 24 : 500
+                try updateView()
+            }
+        }
+        if let output = option("--benchmark-snapshot") {
+            guard benchmarkMode != nil else { throw NSError(domain: "Benchmark snapshot requires a benchmark", code: 1) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + benchmarkWarmup + 1) { [weak self] in
+                self?.view.snapshot(saveToHDR: false) { image in
+                    guard let image, let tiff = image.tiffRepresentation,
+                          let bitmap = NSBitmapImageRep(data: tiff),
+                          let png = bitmap.representation(using: .png, properties: [:]) else {
+                        NSLog("Benchmark snapshot returned no image")
+                        return
+                    }
+                    do {
+                        try png.write(to: URL(fileURLWithPath: output))
+                        print("BENCHMARK_SNAPSHOT_WRITTEN \(output)")
+                        fflush(stdout)
+                    } catch { NSLog("Benchmark snapshot failed: %@", String(describing: error)) }
+                }
+            }
+        }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
+        if let raw = option("--flight-snapshot-time") {
+            guard args.contains("--forest-snapshots"), forestMode == "landscape",
+                  let time = TimeInterval(raw), time.isFinite, time >= 0 else {
+                throw NSError(domain: "Flight snapshot requires a nonnegative time and landscape scene", code: 1)
+            }
+            flightSnapshotTime = time
+            try updateView()
+        } else if args.contains("--flythrough") {
+            guard forestMode == "landscape", benchmarkMode == nil, !args.contains("--forest-snapshots") else {
+                throw NSError(domain: "Flythrough requires an interactive landscape", code: 1)
+            }
+            startFlight()
+        }
+        if args.contains("--snapshot-switch-geometry") {
+            guard forestMode == "landscape", args.contains("--forest-snapshots") else {
+                throw NSError(domain: "Geometry switch snapshot requires the landscape scene", code: 1)
+            }
+            let expectedSingle = !landscapeSingleBillboard
+            geometryControl.selectedSegment = expectedSingle ? 0 : 1
+            changeLandscapeGeometry()
+            guard landscapeSingleBillboard == expectedSingle else {
+                throw NSError(domain: "Landscape geometry switch failed", code: 1)
+            }
+        }
+        if args.contains("--benchmark-landscape") { startLandscapeBenchmark(preset: option("--landscape-preset") ?? "default") }
+        if args.contains("--benchmark-flight") { startFlightBenchmark() }
         if let output = option("--forest-snapshots") {
             let mode = option("--snapshot-mode") ?? "gpu"
-            guard ["source", "gpu", "occlusion"].contains(mode), benchmarkMode == nil else {
-                throw NSError(domain: "Snapshots require source, gpu or occlusion mode without a benchmark", code: 1)
+            guard ["source", "gpu", "occlusion", "detail", "reference", "empty", "landscape"].contains(mode), benchmarkMode == nil else {
+                throw NSError(domain: "Unsupported snapshot mode or active benchmark", code: 1)
             }
             let steps: [Int]
-            if let rawStep = option("--snapshot-step") {
+            if args.contains("--snapshot-dense") {
+                steps = Array(0..<16)
+            } else if let rawStep = option("--snapshot-step") {
                 guard let step = Int(rawStep), (0..<16).contains(step) else {
                     throw NSError(domain: "Forest snapshot step must be between 0 and 15", code: 1)
                 }
@@ -200,11 +328,35 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             } else {
                 steps = [0, 6, 7, 10, 14]
             }
+            if let raw = option("--snapshot-angle-start") {
+                guard let value = Float(raw), value.isFinite else {
+                    throw NSError(domain: "Invalid snapshot start angle", code: 1)
+                }
+                snapshotAngleStart = value
+            }
+            if let raw = option("--snapshot-angle-step") {
+                guard let value = Float(raw), value.isFinite, value > 0 else {
+                    throw NSError(domain: "Invalid snapshot angle step", code: 1)
+                }
+                snapshotAngleStep = value
+            }
             try FileManager.default.createDirectory(atPath: output, withIntermediateDirectories: true)
-            if mode == "occlusion" { try showOcclusionProbe() }
-            else { showForest(mode: mode) }
-            guard forest != nil, forestMode == mode else {
-                throw NSError(domain: "Forest snapshot scene unavailable", code: 1)
+            if mode == "detail" {
+                gpuMode = true
+                if args.contains("--snapshot-isolate-gpu") { originalTree?.isEnabled = false }
+                try updateView()
+                guard gpuCard != nil else { throw NSError(domain: "Detail scene unavailable", code: 1) }
+            } else if mode == "reference" || mode == "empty" {
+                originalTree?.position = [2.2, 0, 0]
+                originalTree?.isEnabled = mode == "reference"
+                snapshotReferenceOnly = true
+            } else {
+                if mode == "occlusion" { try showOcclusionProbe() }
+                else if mode == "landscape" { if forestMode != "landscape" { showLandscape() } }
+                else { showForest(mode: mode) }
+                guard forest != nil, forestMode == mode else {
+                    throw NSError(domain: "Forest snapshot scene unavailable", code: 1)
+                }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 45) {
                 NSLog("Forest snapshot timed out")
@@ -223,7 +375,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             NSApplication.shared.terminate(nil)
             return
         }
-        angle = 0.8 + Float(steps[index]) * .pi / 8
+        angle = snapshotAngleStart + Float(steps[index]) * snapshotAngleStep
         do { try updateView() } catch {
             NSLog("Forest snapshot view failed: %@", String(describing: error))
             exit(1)
@@ -247,6 +399,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         }
     }
     @objc func rotate() {
+        stopFlight()
         angle += .pi / 8
         do { try updateView() } catch { NSLog("View update failed: %@", String(describing: error)) }
     }
@@ -290,21 +443,45 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             try updateView()
         } catch { NSLog("GPU instance diagnostic failed: %@", String(describing: error)) }
     }
-    func makeGPUCard() throws -> ModelEntity {
-        let (entity, mat) = try GPUImpostor.make(scale: atlas.orthoScale,
+    func makeGPUCard(singleBillboard: Bool? = nil) throws -> ModelEntity {
+        let depthURL = CommandLine.arguments.contains("--depth-reprojection")
+            ? try resource("depth_atlas", "png") : nil
+        let (entity, material) = try GPUImpostor.make(scale: atlas.orthoScale,
             atlasURL: resource("atlas", "png"), metadataURL: resource("metadata", "png"),
-            writesDepth: !CommandLine.arguments.contains("--snapshot-no-depth-writes"))
+            writesDepth: !CommandLine.arguments.contains("--snapshot-no-depth-writes"), depthURL: depthURL,
+            fastDepth: CommandLine.arguments.contains("--depth-fast"),
+            nearestView: CommandLine.arguments.contains("--nearest-view"),
+            focusedView: CommandLine.arguments.contains("--focused-view"),
+            alphaDither: CommandLine.arguments.contains("--alpha-dither"),
+            alphaBlend: CommandLine.arguments.contains("--alpha-blend"),
+            singleBillboard: singleBillboard ?? CommandLine.arguments.contains("--single-billboard"))
+        var mat = material
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--opacity-threshold") {
+            guard index + 1 < args.count, let cutoff = Float(args[index + 1]),
+                  cutoff.isFinite, (0...1).contains(cutoff) else {
+                throw NSError(domain: "Opacity threshold must be between 0 and 1", code: 1)
+            }
+            mat.opacityThreshold = cutoff
+            if var model = entity.model {
+                model.materials = [mat]
+                entity.model = model
+            }
+        }
         gpuMaterial = mat
         entity.position = [2.2, 0, 0]
         return entity
     }
     @objc func showComparison() {
         guard benchmarkMode == nil else { return }
+        stopFlight()
         forest?.removeFromParent()
         forestFloor?.removeFromParent()
         forest = nil
         forestFloor = nil
         forestMode = nil
+        landscapeParts.removeAll()
+        landscapeBatches.removeAll()
         comparisonFloor?.isEnabled = true
         originalTree?.isEnabled = true
         try? updateView()
@@ -314,32 +491,64 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
 
     func showForest(mode: String) {
         guard benchmarkMode == nil else { return }
+        stopFlight()
         guard #available(macOS 26.0, *) else { status.stringValue = "Forest mode requires macOS 26"; return }
         do {
-            guard let source = originalTree?.children.first as? ModelEntity, let sourceModel = source.model else {
-                throw NSError(domain: "Source tree model missing", code: 1)
-            }
-            let model: ModelComponent
+            var parts = [(ModelComponent, simd_float4x4)]()
             if mode == "gpu" {
                 let newCard = try makeGPUCard()
                 guard let gpuModel = newCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
-                model = gpuModel
-            } else { model = sourceModel }
-            let grid = 20, spacing: Float = 2.5
-            let extent = Float(grid - 1) * spacing, center = extent / 2
-            let data = try LowLevelInstanceData(instanceCount: grid * grid)
-            data.withMutableTransforms { buffer in
-                for i in 0..<(grid * grid) {
-                    var transform = matrix_identity_float4x4
-                    transform.columns.3 = [Float(i % grid) * spacing - center, 0,
-                                           Float(i / grid) * spacing - center, 1]
-                    buffer[i] = transform
+                parts.append((gpuModel, matrix_identity_float4x4))
+            } else {
+                guard let source = originalTree else { throw NSError(domain: "Source tree missing", code: 1) }
+                func collect(_ entity: Entity) {
+                    if let entity = entity as? ModelEntity, let model = entity.model {
+                        parts.append((model, entity.transformMatrix(relativeTo: source)))
+                    }
+                    for child in entity.children { collect(child) }
                 }
+                collect(source)
+                guard !parts.isEmpty else { throw NSError(domain: "Source tree model missing", code: 1) }
             }
-            let trees = ModelEntity(mesh: model.mesh, materials: model.materials)
-            let bound = center + 8
-            trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
-                bounds: BoundingBox(min: [-bound, -8, -bound], max: [bound, 12, bound])))
+            // The external high-detail source has over two million triangles.
+            // Limit this preview rather than submitting 800 million triangles.
+            let grid = mode == "source" && fixtureReference != nil ? 4 : 20
+            let spacing: Float = fixtureReference == nil ? 2.5 : 5
+            let extent = Float(grid - 1) * spacing, center = extent / 2
+            let trees: ModelEntity
+            if mode == "source", fixtureReference != nil, let source = originalTree {
+                // Keep the imported USD hierarchy and material bindings intact.
+                // LowLevelInstanceData produced an empty image for this mesh.
+                trees = ModelEntity()
+                for i in 0..<(grid * grid) {
+                    let clone = source.clone(recursive: true)
+                    clone.isEnabled = true
+                    clone.position = [Float(i % grid) * spacing - center, 0,
+                                      Float(i / grid) * spacing - center]
+                    trees.addChild(clone)
+                }
+            } else {
+                var forestParts = [ModelEntity]()
+                let bound = center + 8
+                for (model, localTransform) in parts {
+                    let data = try LowLevelInstanceData(instanceCount: grid * grid)
+                    data.withMutableTransforms { buffer in
+                        for i in 0..<(grid * grid) {
+                            var transform = matrix_identity_float4x4
+                            transform.columns.3 = [Float(i % grid) * spacing - center, 0,
+                                                   Float(i / grid) * spacing - center, 1]
+                            buffer[i] = simd_mul(transform, localTransform)
+                        }
+                    }
+                    let part = ModelEntity(mesh: model.mesh, materials: model.materials)
+                    part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
+                        bounds: BoundingBox(min: [-bound, -8, -bound], max: [bound, 12, bound])))
+                    forestParts.append(part)
+                }
+                guard let first = forestParts.first else { throw NSError(domain: "No forest parts", code: 1) }
+                trees = first
+                for part in forestParts.dropFirst() { trees.addChild(part) }
+            }
             let floor = ModelEntity(mesh: .generateBox(size: [extent + 8, 0.04, extent + 8]),
                 materials: [SimpleMaterial(color: .systemGreen, isMetallic: false)])
             floor.position.y = -0.03
@@ -352,12 +561,210 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             forest = trees
             forestFloor = floor
             forestMode = mode
+            forestCount = grid * grid
+            forestExtent = extent
             root.addChild(floor)
             root.addChild(trees)
             try updateView()
         } catch {
             status.stringValue = "Forest demo error: \(error)"
             NSLog("Forest demo failed: %@", String(describing: error))
+        }
+    }
+
+    @objc func showLandscape() {
+        guard benchmarkMode == nil else { return }
+        stopFlight()
+        guard #available(macOS 26.0, *) else { status.stringValue = "Landscape requires macOS 26"; return }
+        do {
+            let args = CommandLine.arguments
+            func option(_ name: String) -> String? {
+                guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+                return args[i + 1]
+            }
+            let count = option("--landscape-count").flatMap(Int.init) ?? 50_000
+            guard (1...200_000).contains(count) else { throw NSError(domain: "Landscape count must be 1...200000", code: 1) }
+            let terrain = LandscapeGeometry(seed: option("--landscape-seed").flatMap(UInt64.init) ?? 42)
+            let side = terrain.segments + 1
+            let spacing = terrain.extent / Float(terrain.segments)
+            var positions = [SIMD3<Float>]()
+            var normals = [SIMD3<Float>]()
+            var indices = [UInt32]()
+            for z in 0..<side {
+                for x in 0..<side {
+                    let h = terrain.heights[z * side + x]
+                    positions.append([Float(x) * spacing - terrain.extent / 2, h,
+                                      Float(z) * spacing - terrain.extent / 2])
+                    let left = terrain.heights[z * side + max(x - 1, 0)]
+                    let right = terrain.heights[z * side + min(x + 1, side - 1)]
+                    let back = terrain.heights[max(z - 1, 0) * side + x]
+                    let front = terrain.heights[min(z + 1, side - 1) * side + x]
+                    normals.append(simd_normalize([left - right, 2 * spacing, back - front]))
+                    if x < terrain.segments && z < terrain.segments {
+                        let a = UInt32(z * side + x), b = a + 1, c = a + UInt32(side), d = c + 1
+                        indices += [a, c, b, b, c, d]
+                    }
+                }
+            }
+            var descriptor = MeshDescriptor(name: "procedural-landscape")
+            descriptor.positions = .init(positions)
+            descriptor.normals = .init(normals)
+            descriptor.primitives = .triangles(indices)
+            let terrainMesh = try MeshResource.generate(from: [descriptor])
+            let terrainColor = NSColor(calibratedRed: 0.31, green: 0.43, blue: 0.22, alpha: 1)
+            let floor = ModelEntity(mesh: terrainMesh, materials: [SimpleMaterial(color: terrainColor, isMetallic: false)])
+            let treeCard = try makeGPUCard(singleBillboard: landscapeSingleBillboard)
+            guard let model = treeCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            let trees = ModelEntity()
+            let chunkCount = 8
+            var chunks = Array(repeating: [SIMD3<Float>](), count: chunkCount * chunkCount)
+            for point in terrain.trees(count: count) {
+                let x = min(Int((point.x / terrain.extent + 0.5) * Float(chunkCount)), chunkCount - 1)
+                let z = min(Int((point.z / terrain.extent + 0.5) * Float(chunkCount)), chunkCount - 1)
+                chunks[z * chunkCount + x].append(point)
+            }
+            var parts = [ModelEntity]()
+            var batches = [(data: LowLevelInstanceData, bounds: BoundingBox)]()
+            let margin = 3 * atlas.orthoScale
+            for z in 0..<chunkCount {
+                for x in 0..<chunkCount {
+                    let points = chunks[z * chunkCount + x]
+                    guard !points.isEmpty else { continue }
+                    let data = try LowLevelInstanceData(instanceCount: points.count)
+                    data.withMutableTransforms { buffer in
+                        for (index, point) in points.enumerated() {
+                            var matrix = matrix_identity_float4x4
+                            matrix.columns.3 = [point.x, point.y, point.z, 1]
+                            buffer[index] = matrix
+                        }
+                    }
+                    let half = terrain.extent / 2, chunkWidth = terrain.extent / Float(chunkCount)
+                    let xmin = -half + Float(x) * chunkWidth, zmin = -half + Float(z) * chunkWidth
+                    let bounds = BoundingBox(min: [xmin - margin, (terrain.heights.min() ?? 0) - margin, zmin - margin],
+                                             max: [xmin + chunkWidth + margin, (terrain.heights.max() ?? 0) + margin,
+                                                   zmin + chunkWidth + margin])
+                    let part = ModelEntity(mesh: model.mesh, materials: model.materials)
+                    part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: bounds))
+                    trees.addChild(part)
+                    parts.append(part)
+                    batches.append((data, bounds))
+                }
+            }
+            forest?.removeFromParent()
+            forestFloor?.removeFromParent()
+            card?.removeFromParent()
+            gpuCard?.removeFromParent()
+            originalTree?.isEnabled = false
+            comparisonFloor?.isEnabled = false
+            forest = trees
+            forestFloor = floor
+            forestMode = "landscape"
+            forestCount = count
+            landscape = terrain
+            landscapeParts = parts
+            landscapeBatches = batches
+            geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
+            landscapeDistance = 180
+            root.addChild(floor)
+            root.addChild(trees)
+            try updateView()
+        } catch {
+            status.stringValue = "Landscape error: \(error)"
+            NSLog("Landscape failed: %@", String(describing: error))
+        }
+    }
+
+    @objc func changeLandscapeGeometry() {
+        guard benchmarkMode == nil else { return }
+        let single = geometryControl.selectedSegment == 0
+        if forestMode != "landscape" {
+            landscapeSingleBillboard = single
+            showLandscape()
+            return
+        }
+        guard single != landscapeSingleBillboard else { return }
+        let previousMaterial = gpuMaterial
+        do {
+            let card = try makeGPUCard(singleBillboard: single)
+            guard let model = card.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            let trees = ModelEntity()
+            var parts = [ModelEntity]()
+            for batch in landscapeBatches {
+                let part = ModelEntity(mesh: model.mesh, materials: model.materials)
+                part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: batch.data, bounds: batch.bounds))
+                trees.addChild(part)
+                parts.append(part)
+            }
+            forest?.removeFromParent()
+            forest = trees
+            landscapeParts = parts
+            landscapeSingleBillboard = single
+            root.addChild(trees)
+            try updateView()
+        } catch {
+            gpuMaterial = previousMaterial
+            geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
+            status.stringValue = "Geometry switch error: \(error)"
+            NSLog("Geometry switch failed: %@", String(describing: error))
+        }
+    }
+
+    @objc func landscapeCloser() { stopFlight(); landscapeDistance = max(18, landscapeDistance / 1.5); try? updateView() }
+    @objc func landscapeFarther() { stopFlight(); landscapeDistance = min(650, landscapeDistance * 1.5); try? updateView() }
+    @objc func landscapeOverview() { stopFlight(); landscapeDistance = 500; try? updateView() }
+    @objc func landscapeGround() { stopFlight(); landscapeDistance = 24; try? updateView() }
+
+    func stopFlight() {
+        flightSubscription?.cancel()
+        flightSubscription = nil
+        flightStartedAt = nil
+        flightSnapshotTime = nil
+        flightButton?.title = "Loop flight"
+    }
+
+    func startFlight() {
+        guard benchmarkMode == nil else { return }
+        if forestMode != "landscape" { showLandscape() }
+        guard forestMode == "landscape" else { return }
+        orbitTimer?.invalidate()
+        orbitTimer = nil
+        stopFlight()
+        flightStartedAt = ProcessInfo.processInfo.systemUptime
+        flightFrameCount = 0
+        flightButton.title = "Stop flight"
+        // Update at RealityKit's scene cadence, with elapsed time rather than
+        // frame counts so the route repeats at the same speed under load.
+        flightSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.flightStartedAt != nil else { return }
+                do {
+                    try self.updateView()
+                    self.flightFrameCount += 1
+                } catch { NSLog("Flight failed: %@", String(describing: error)) }
+            }
+        }
+        try? updateView()
+        if CommandLine.arguments.contains("--flight-live-check") {
+            let initialPosition = camera.position
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, self.flightStartedAt != nil, self.flightFrameCount > 2,
+                      simd_length(self.camera.position - initialPosition) > 1 else {
+                    NSLog("FLIGHT_LIVE_CHECK_FAILED")
+                    exit(1)
+                }
+                print("FLIGHT_LIVE_CHECK_OK frames=\(self.flightFrameCount) distance=\(simd_length(self.camera.position - initialPosition))")
+                fflush(stdout)
+                exit(0)
+            }
+        }
+    }
+
+    @objc func toggleFlight() {
+        if flightStartedAt != nil || flightSnapshotTime != nil {
+            stopFlight()
+            try? updateView()
+        } else {
+            startFlight()
         }
     }
 
@@ -388,6 +795,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     }
     @objc func toggleOrbit() {
         guard benchmarkMode == nil else { return }
+        stopFlight()
         if orbitTimer != nil {
             orbitTimer?.invalidate()
             orbitTimer = nil
@@ -397,6 +805,56 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 self.angle += .pi / 540 // one degree per three updates
                 do { try self.updateView() } catch { NSLog("Orbit failed: %@", String(describing: error)) }
             }
+        }
+    }
+
+    func startFlightBenchmark() {
+        startFlight()
+        guard flightStartedAt != nil else { return }
+        benchmarkMode = "flight"
+        benchmarkActive = true
+        benchmarkCount = forestCount
+        benchmarkLayout = "terrain-flight"
+        benchmarkEntities = landscapeParts
+        benchmarkThermalStart = ProcessInfo.processInfo.thermalState.rawValue
+        flightBenchmarkStarted = false
+        flightBenchmarkBins = Array(repeating: [], count: max(1, Int(ceil(benchmarkDuration / 10))))
+        benchmarkWatchdog = Timer.scheduledTimer(withTimeInterval: benchmarkWarmup + benchmarkDuration + 30, repeats: false) { [weak self] _ in
+            guard let self, self.benchmarkActive else { return }
+            self.emitBenchmark(["mode": "flight", "error": "Insufficient SceneEvents.Update callbacks", "samples": self.benchmarkSamples.count])
+            NSApplication.shared.terminate(nil)
+        }
+        updateSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            let timestamp = ProcessInfo.processInfo.systemUptime
+            let delta = event.deltaTime
+            DispatchQueue.main.async { [weak self] in self?.recordFrame(timestamp: timestamp, delta: delta) }
+        }
+    }
+
+    func startLandscapeBenchmark(preset: String) {
+        benchmarkMode = "landscape"
+        benchmarkActive = true
+        benchmarkCount = forestCount
+        benchmarkLayout = "terrain-\(preset)"
+        benchmarkEntities = landscapeParts
+        // Keep both variants actively rendering with the same almost-stationary camera.
+        let originalAngle = angle
+        let start = ProcessInfo.processInfo.systemUptime
+        benchmarkTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            let elapsed = ProcessInfo.processInfo.systemUptime - start
+            self.angle = originalAngle + Float(sin(elapsed * 2 * .pi / 5)) * 0.0001
+            try? self.updateView()
+        }
+        benchmarkWatchdog = Timer.scheduledTimer(withTimeInterval: benchmarkWarmup + benchmarkDuration + 30, repeats: false) { [weak self] _ in
+            guard let self, self.benchmarkActive else { return }
+            self.emitBenchmark(["mode": "landscape", "error": "Insufficient SceneEvents.Update callbacks", "samples": self.benchmarkSamples.count])
+            NSApplication.shared.terminate(nil)
+        }
+        updateSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            let timestamp = ProcessInfo.processInfo.systemUptime
+            let delta = event.deltaTime
+            DispatchQueue.main.async { [weak self] in self?.recordFrame(timestamp: timestamp, delta: delta) }
         }
     }
 
@@ -488,8 +946,25 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         if warmupStart == nil { warmupStart = timestamp }
         guard let start = warmupStart else { return }
         let elapsed = timestamp - start
-        if elapsed >= benchmarkWarmup && delta > 0 { benchmarkSamples.append(delta * 1000) }
-        guard elapsed >= benchmarkWarmup + benchmarkDuration, !benchmarkSamples.isEmpty else { return }
+        let measuredTime = elapsed - benchmarkWarmup
+        if mode == "flight", measuredTime >= 0, !flightBenchmarkStarted {
+            // Every run starts collecting at exactly the same route phase.
+            flightStartedAt = timestamp
+            flightBenchmarkStarted = true
+            try? updateView()
+            print("FLIGHT_MEASUREMENT_BEGIN uptime=\(timestamp)")
+            fflush(stdout)
+        }
+        if measuredTime >= 0 && measuredTime < benchmarkDuration && delta > 0 {
+            let milliseconds = delta * 1000
+            benchmarkSamples.append(milliseconds)
+            if mode == "flight" {
+                let bin = min(Int(measuredTime / 10), flightBenchmarkBins.count - 1)
+                flightBenchmarkBins[bin].append(milliseconds)
+            }
+        }
+        guard measuredTime >= benchmarkDuration, !benchmarkSamples.isEmpty else { return }
+        if mode == "flight" { print("FLIGHT_MEASUREMENT_END uptime=\(timestamp)"); fflush(stdout) }
         updateSubscription?.cancel()
         updateSubscription = nil
         benchmarkTimer?.invalidate()
@@ -497,8 +972,13 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         benchmarkActive = false
         let sorted = benchmarkSamples.sorted()
         func percentile(_ p: Double) -> Double { sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * p))] }
-        let result: [String: Any] = ["mode": mode, "configuredInstances": benchmarkCount, "layout": benchmarkLayout,
-            "batchSize": benchmarkBatchSize, "configuredBatches": benchmarkEntities.count,
+        // Landscape uses spatial chunks of varying size, not benchmarkBatchSize.
+        let batchDescription: Any = mode == "landscape" || mode == "flight" ? "spatial-variable" : benchmarkBatchSize
+        let geometry = mode == "landscape" || mode == "flight" || mode == "gpu"
+            ? (CommandLine.arguments.contains("--single-billboard") ? "single" : "eight-strips") : mode
+        var result: [String: Any] = ["mode": mode, "geometry": geometry,
+            "seed": landscape?.seed ?? 0, "configuredInstances": benchmarkCount, "layout": benchmarkLayout,
+            "batchSize": batchDescription, "configuredBatches": benchmarkEntities.count,
             "samples": sorted.count, "warmupSeconds": benchmarkWarmup, "measurementSeconds": elapsed - benchmarkWarmup,
             "frameIntervalMsMedian": percentile(0.5), "frameIntervalMsP95": percentile(0.95),
             "frameIntervalMsMax": sorted.last!, "viewportPoints": [view.bounds.width, view.bounds.height],
@@ -506,6 +986,19 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             "samplesOver33_33ms": sorted.filter { $0 > 1000.0 / 30.0 }.count,
             "displayScale": window.backingScaleFactor,
             "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization"]
+        if mode == "flight" {
+            result["note"] = "RealityKit SceneEvents.Update cadence on a 70-second repeated camera route; not GPU or guaranteed presented-frame time"
+            result["thermalStateStart"] = benchmarkThermalStart
+            result["thermalStateEnd"] = ProcessInfo.processInfo.thermalState.rawValue
+            result["phaseBins"] = flightBenchmarkBins.enumerated().map { index, samples -> [String: Any] in
+                let sorted = samples.sorted()
+                let binDuration = min(10.0, benchmarkDuration - Double(index) * 10)
+                return ["phaseStartSeconds": index * 10, "durationSeconds": binDuration,
+                        "samples": sorted.count,
+                        "updatesPerSecond": Double(sorted.count) / binDuration,
+                        "intervalMsP95": sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * 0.95)]]
+            }
+        }
         emitBenchmark(result)
         NSApplication.shared.terminate(nil)
     }
@@ -517,8 +1010,33 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         } catch { NSLog("Benchmark serialization failed: %@", String(describing: error)) }
     }
     func updateView() throws {
+        if forestMode == "landscape", let terrain = landscape {
+            let cameraPosition: SIMD3<Float>
+            let target: SIMD3<Float>
+            if let elapsed = flightSnapshotTime ?? flightStartedAt.map({ ProcessInfo.processInfo.systemUptime - $0 }) {
+                let pose = terrain.flightPose(at: elapsed)
+                cameraPosition = pose.position
+                target = pose.target
+            } else {
+                let d = landscapeDistance
+                let x = sin(angle) * d, z = cos(angle) * d
+                target = SIMD3<Float>(0, terrain.heightAt(x: 0, z: 0) + 3, 0)
+                let cameraY = max(target.y + d * 0.65, terrain.heightAt(x: x, z: z) + 6)
+                cameraPosition = SIMD3<Float>(x, cameraY, z)
+            }
+            camera.look(at: target, from: cameraPosition, relativeTo: nil)
+            if var material = gpuMaterial {
+                material.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
+                for part in landscapeParts { part.model?.materials = [material] }
+                gpuMaterial = material
+            }
+            let geometry = landscapeSingleBillboard ? "1 billboard" : "8 strips"
+            let motion = flightStartedAt != nil || flightSnapshotTime != nil ? "loop flight" : "rotate or orbit"
+            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · \(geometry) · seed \(terrain.seed) · \(motion)"
+            return
+        }
         if let forestMode {
-            let distance: Float = forestMode == "occlusion" ? 14 : 80.75
+            let distance: Float = forestMode == "occlusion" ? 14 : max(forestExtent * 1.7, 14)
             let cameraPosition = SIMD3<Float>(sin(angle) * distance, 2.5 + distance * 0.77, cos(angle) * distance)
             camera.look(at: [0, 2.5, 0], from: cameraPosition, relativeTo: nil)
             if forestMode == "gpu" || forestMode == "occlusion", var material = gpuMaterial {
@@ -534,11 +1052,16 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 let backPosition = center - simd_normalize(cameraPosition - center) * 4
                 panel.look(at: cameraPosition, from: backPosition, relativeTo: nil)
             }
-            status.stringValue = "\(forestMode == "gpu" ? "GPU impostor" : "Source") forest · 400 instances · rotate or orbit"
+            status.stringValue = "\(forestMode == "gpu" ? "GPU impostor" : "Source") forest · \(forestCount) instances · rotate or orbit"
             return
         }
         let cameraPosition = SIMD3<Float>(sin(angle) * 14, 10, cos(angle) * 14)
         camera.look(at: [0, 2.5, 0], from: cameraPosition, relativeTo: nil)
+        if snapshotReferenceOnly {
+            card?.removeFromParent()
+            gpuCard?.removeFromParent()
+            return
+        }
         let anchor = SIMD3<Float>(2.2, 0, 0)
         if gpuMode {
             card?.removeFromParent()
@@ -547,7 +1070,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             gpuMaterial.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, atlas.orthoScale]
             gpuCard.model?.materials = [gpuMaterial]
             if gpuCard.parent == nil { root.addChild(gpuCard) }
-            status.stringValue = gpuInstances ? "GPU instances: three blended trees" : "Left: original 90 tris · Right: GPU blend up to 16 tris"
+            let technique = CommandLine.arguments.contains("--focused-view") ? "focused" :
+                (CommandLine.arguments.contains("--nearest-view") ? "nearest" : "blend")
+            status.stringValue = gpuInstances ? "GPU instances: three trees" : "Left: original \(atlas.sourceTriangles) tris · Right: GPU \(technique) up to 16 tris"
             return
         }
         gpuCard?.removeFromParent()
@@ -582,9 +1107,56 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         card?.removeFromParent()
         card = ModelEntity(mesh: try MeshResource.generate(from: [descriptor]), materials: [cardMaterial])
         root.addChild(card!)
-        status.stringValue = "Left: original 90 tris   ·   Right: atlas \(indices.count / 3) tris   ·   View \(row), \(col)"
+        status.stringValue = "Left: original \(atlas.sourceTriangles) tris   ·   Right: atlas \(indices.count / 3) tris   ·   View \(row), \(col)"
     }
-    func sourceTree() throws -> Entity {
+    @MainActor
+    func sourceTree() async throws -> Entity {
+        if let fixtureReference {
+            let entity = try await Entity(contentsOf: fixtureReference)
+            var opaqueTwigMaterials = 0
+            if CommandLine.arguments.contains("--inspect-source-materials") ||
+                CommandLine.arguments.contains("--source-two-sided") ||
+                CommandLine.arguments.contains("--source-cutout") ||
+                CommandLine.arguments.contains("--source-twig-opaque") {
+                func inspect(_ current: Entity) {
+                    if var model = current.components[ModelComponent.self] {
+                        model.materials = model.materials.map { material in
+                            if var pbr = material as? PhysicallyBasedMaterial {
+                                if CommandLine.arguments.contains("--inspect-source-materials") {
+                                    print("SOURCE_MATERIAL", current.name, "PBR", "culling", pbr.faceCulling,
+                                          "cutoff", String(describing: pbr.opacityThreshold), "blending", pbr.blending,
+                                          "emissive", pbr.emissiveColor)
+                                }
+                                if CommandLine.arguments.contains("--source-twig-opaque"),
+                                   case .transparent = pbr.blending {
+                                    pbr.faceCulling = .none
+                                    pbr.opacityThreshold = nil
+                                    pbr.blending = .opaque
+                                    opaqueTwigMaterials += 1
+                                }
+                                if CommandLine.arguments.contains("--source-two-sided") { pbr.faceCulling = .none }
+                                if CommandLine.arguments.contains("--source-cutout"), case .transparent = pbr.blending {
+                                    pbr.faceCulling = .none
+                                    pbr.opacityThreshold = 0.25
+                                }
+                                return pbr
+                            }
+                            if CommandLine.arguments.contains("--inspect-source-materials") {
+                                print("SOURCE_MATERIAL", current.name, String(reflecting: type(of: material)))
+                            }
+                            return material
+                        }
+                        current.components.set(model)
+                    }
+                    for child in current.children { inspect(child) }
+                }
+                inspect(entity)
+            }
+            if CommandLine.arguments.contains("--source-twig-opaque"), opaqueTwigMaterials != 1 {
+                throw NSError(domain: "Expected exactly one transparent fir foliage material", code: 1)
+            }
+            return entity
+        }
         let kit = try JSONDecoder().decode(Kit.self, from: Data(contentsOf: resource("terrain_kit", "json")))
         let data = try Data(contentsOf: resource("terrain_kit", "bin"))
         let source = Entity()

@@ -1,0 +1,375 @@
+{
+  "date": "2026-11-30",
+  "host": "Apple M4 Pro, macOS 27.0, Debug",
+  "fixture": "Poly Haven fir-tree-01, 512px tiles; focused three-view shader",
+  "measured_binary_sha256": "81268b4bc48b534e090390c9aef6a0770f8f6d36c25c3e231348fc03640a14b7",
+  "measured_metal_library_sha256": "6989f58a32d8f3145b9e5f63cb354051541f37739987c671d7bb2c3777945154",
+  "batchSize_field_correction": "The recorded batchSize=16384 field was a logger error for landscape: 64 spatial chunks of variable size were used. This logging field was corrected after measurement; all other raw values are preserved.",
+  "caveat": "SceneEvents.Update cadence, not a GPU duration or guaranteed displayed frames. Display synchronization and varying system workload limit comparisons.",
+  "records": [
+    {
+      "run": "bench-ground-single-repeat",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 36.95358335971832,
+        "frameIntervalMsMedian": 8.332458324730396,
+        "frameIntervalMsP95": 9.8407082259655,
+        "geometry": "single",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.007179083335359,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1797,
+        "samplesOver16_67ms": 1,
+        "samplesOver33_33ms": 1,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-ground-single",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 39.56616669893265,
+        "frameIntervalMsMedian": 8.332707919180393,
+        "frameIntervalMsP95": 11.337166652083397,
+        "geometry": "single",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.008102125000732,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1718,
+        "samplesOver16_67ms": 46,
+        "samplesOver33_33ms": 1,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-ground-strips-repeat",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 26.411166414618492,
+        "frameIntervalMsMedian": 8.331541903316975,
+        "frameIntervalMsP95": 9.386500343680382,
+        "geometry": "eight-strips",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.006225708333659,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1799,
+        "samplesOver16_67ms": 1,
+        "samplesOver33_33ms": 0,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-ground-strips",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 30.486667528748512,
+        "frameIntervalMsMedian": 8.332541212439537,
+        "frameIntervalMsP95": 9.650125168263912,
+        "geometry": "eight-strips",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.007128958332032,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1796,
+        "samplesOver16_67ms": 2,
+        "samplesOver33_33ms": 0,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-overview-single-repeat",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 23.884832859039307,
+        "frameIntervalMsMedian": 8.506791666150093,
+        "frameIntervalMsP95": 17.979875206947327,
+        "geometry": "single",
+        "layout": "terrain-overview",
+        "measurementSeconds": 15.006174208330776,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1439,
+        "samplesOver16_67ms": 252,
+        "samplesOver33_33ms": 0,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-overview-single-third",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 26.636874303221703,
+        "frameIntervalMsMedian": 8.334917016327381,
+        "frameIntervalMsP95": 17.785875126719475,
+        "geometry": "single",
+        "layout": "terrain-overview",
+        "measurementSeconds": 15.005673791663867,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1518,
+        "samplesOver16_67ms": 217,
+        "samplesOver33_33ms": 0,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-overview-single",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 35.593707114458084,
+        "frameIntervalMsMedian": 8.331666700541973,
+        "frameIntervalMsP95": 9.88608319312334,
+        "geometry": "single",
+        "layout": "terrain-overview",
+        "measurementSeconds": 15.006036791666702,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1795,
+        "samplesOver16_67ms": 1,
+        "samplesOver33_33ms": 1,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-overview-strips-repeat",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 38.79791498184204,
+        "frameIntervalMsMedian": 8.332375437021255,
+        "frameIntervalMsP95": 9.488292038440704,
+        "geometry": "eight-strips",
+        "layout": "terrain-overview",
+        "measurementSeconds": 15.006950708335353,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1779,
+        "samplesOver16_67ms": 3,
+        "samplesOver33_33ms": 1,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-overview-strips-third",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 31.343042850494385,
+        "frameIntervalMsMedian": 11.744500137865543,
+        "frameIntervalMsP95": 23.16216751933098,
+        "geometry": "eight-strips",
+        "layout": "terrain-overview",
+        "measurementSeconds": 15.015467958335648,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1108,
+        "samplesOver16_67ms": 317,
+        "samplesOver33_33ms": 0,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "bench-overview-strips",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 50000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 29.912542551755905,
+        "frameIntervalMsMedian": 8.331958204507828,
+        "frameIntervalMsP95": 10.173458606004715,
+        "geometry": "eight-strips",
+        "layout": "terrain-overview",
+        "measurementSeconds": 15.005039750001743,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1785,
+        "samplesOver16_67ms": 2,
+        "samplesOver33_33ms": 0,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "stress-200k-ground-single-repeat",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 200000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 62.99278885126114,
+        "frameIntervalMsMedian": 22.664500400424004,
+        "frameIntervalMsP95": 32.32204169034958,
+        "geometry": "single",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.021218624999165,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 684,
+        "samplesOver16_67ms": 537,
+        "samplesOver33_33ms": 26,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "stress-200k-ground-single",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 200000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 33.81229192018509,
+        "frameIntervalMsMedian": 15.030999667942524,
+        "frameIntervalMsP95": 21.27716690301895,
+        "geometry": "single",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.005397291664849,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1026,
+        "samplesOver16_67ms": 279,
+        "samplesOver33_33ms": 1,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "stress-200k-ground-strips-repeat",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 200000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 45.63175141811371,
+        "frameIntervalMsMedian": 21.304750815033913,
+        "frameIntervalMsP95": 28.984874486923218,
+        "geometry": "eight-strips",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.019844166668918,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 728,
+        "samplesOver16_67ms": 541,
+        "samplesOver33_33ms": 5,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    },
+    {
+      "run": "stress-200k-ground-strips",
+      "result": {
+        "batchSize": 16384,
+        "configuredBatches": 64,
+        "configuredInstances": 200000,
+        "displayScale": 2,
+        "frameIntervalMsMax": 34.55200046300888,
+        "frameIntervalMsMedian": 14.253041706979275,
+        "frameIntervalMsP95": 21.552417427301407,
+        "geometry": "eight-strips",
+        "layout": "terrain-ground",
+        "measurementSeconds": 15.005248958332231,
+        "mode": "landscape",
+        "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization",
+        "samples": 1062,
+        "samplesOver16_67ms": 246,
+        "samplesOver33_33ms": 2,
+        "seed": 42,
+        "viewportPoints": [
+          1100,
+          590
+        ],
+        "warmupSeconds": 8
+      }
+    }
+  ]
+}
