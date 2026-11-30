@@ -96,14 +96,15 @@ counts, and a count of submitted triangles does not prove a correct image.
 The atlas is unlit; the shader does not reconstruct depth, normals, dynamic
 lighting or shadows. It can show blur and ghosting. Atlas gutters, mip-safe
 padding, arbitrary instance rotation/scale, orthographic selection and LOD
-transitions are not verified. The GPU cards apply an alpha cutoff and disable
-depth writes to prevent transparent card areas from hiding other trees during
-rotation. As a result, overlapping cards may render in the wrong order and
-cannot provide depth occlusion for objects rendered later; this is a demo
-tradeoff, not a general solution for scene compositing. At extreme loads the
-source scene disappeared
-in one configuration despite reported submitted triangles. The prototype has
-not been integrated into a game or performance-tested on an iPhone.
+transitions are not verified. The GPU shader discards fragments below its alpha
+cutoff and writes depth for the remaining card fragments. A macOS diagnostic
+checks that a later-drawn object is visible through the cutout but occluded by
+the tree; see [depth and transparency checks](docs/depth-occlusion.md). This is
+the depth of the camera-facing card, not reconstructed per-pixel tree depth.
+The change has not been visually validated on iPhone. At extreme loads the
+source scene disappeared in one configuration despite reported submitted
+triangles. The prototype has not been integrated into a game or
+performance-tested on an iPhone.
 
 ## License
 

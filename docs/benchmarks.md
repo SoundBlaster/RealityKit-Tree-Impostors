@@ -35,8 +35,8 @@ milliseconds; a lower number is not by itself a GPU-time measurement.
 These are historical results from the Zeusus pilot checkout, not a rerun of
 this standalone repository's binary. [Individual records](benchmark-results.json)
 include the measured Swift/Metal library hashes and mark the invalid run.
-They also predate the GPU card alpha-cutoff and disabled-depth-write changes;
-the performance impact of those changes has not been measured.
+They also predate the GPU card alpha-cutoff, fragment-discard and depth-write
+changes; the performance impact of those changes has not been measured.
 
 | Configured trees | Source | GPU impostor |
 | ---: | ---: | ---: |
