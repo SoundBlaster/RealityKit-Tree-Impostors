@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "vertexCount": 132,
+  "indexCount": 270,
+  "materials": [
+    {
+      "name": "TR_CardPaw",
+      "color": [
+        1,
+        1,
+        1
+      ],
+      "roughness": 0.85,
+      "texture": "card_paw.png",
+      "alphaClip": true,
+      "doubleSided": true,
+      "tinted": true,
+      "worldTile": 0
+    }
+  ],
+  "parts": {
+    "Terrain_Card_Pawcypress_A": [
+      {
+        "material": 0,
+        "vertexStart": 0,
+        "vertexCount": 132,
+        "indexStart": 0,
+        "indexCount": 270
+      }
+    ]
+  }
+}

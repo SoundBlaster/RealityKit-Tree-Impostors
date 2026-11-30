@@ -1,0 +1,60 @@
+import math
+import unittest
+
+from geometry import blend_frames, direction_to_uv, uv_to_direction, strip_bounds
+from build_metadata import metadata_rows
+
+
+class GeometryTests(unittest.TestCase):
+    def test_metadata_bounds_round_out_and_empty_rows_stay_empty(self):
+        frame = {'row': 0, 'col': 0, 'rootUV': [0.333, 0.7], 'direction': [0.8, 0, 0.6],
+                 'stripBoundsPixelsBottomUp': [(1, 98), None] + [None] * 6}
+        rows = metadata_rows({'grid': 1, 'tileSize': 256, 'centerHeight': 2.7, 'orthoScale': 5.83, 'frames': [frame]})
+        self.assertLessEqual(rows[0][0][0] / 255, 1 / 256)
+        self.assertGreaterEqual(rows[0][0][1] / 255, 98 / 256)
+        self.assertGreater(rows[0][1][0], rows[0][1][1])
+        self.assertAlmostEqual(rows[1][0][0] / 255, 0.333, delta=1 / 255)
+        self.assertAlmostEqual(rows[1][0][1] / 255, 0.7, delta=1 / 255)
+        self.assertAlmostEqual(rows[1][0][2] / 255, 2.7 / 5.83, delta=1 / 255)
+        self.assertAlmostEqual(rows[1][7][0] / 255, 0.6, delta=1 / 255)
+    def test_blend_selects_exact_sample_and_normalized_weights(self):
+        for u, v in ((0.0, 0.0), (1.0, 1.0), (0.24, 0.71), (0.5, 0.5)):
+            frames = blend_frames(u, v, 8)
+            self.assertEqual(len(frames), 3)
+            self.assertAlmostEqual(sum(w for _, _, w in frames), 1)
+            self.assertTrue(all(0 <= x < 8 and 0 <= y < 8 and w >= 0 for x, y, w in frames))
+        self.assertEqual(blend_frames(2.5 / 8, 6.5 / 8, 8)[0], (2, 6, 1))
+
+    def test_blend_is_continuous_across_cell_diagonal(self):
+        def aggregate(result):
+            merged = {}
+            for x, y, weight in result:
+                merged[(x, y)] = merged.get((x, y), 0) + weight
+            return merged
+        left = aggregate(blend_frames((2.5 + 0.4) / 8, (3.5 + 0.6 - 1e-8) / 8, 8))
+        right = aggregate(blend_frames((2.5 + 0.4) / 8, (3.5 + 0.6 + 1e-8) / 8, 8))
+        for key in left.keys() | right.keys():
+            self.assertAlmostEqual(left.get(key, 0), right.get(key, 0), places=6)
+    def test_round_trip_across_hemisphere(self):
+        for direction in ((0, 0, 1), (1, 0, 0), (0, -1, 0), (0.4, -0.2, 0.7), (-0.7, 0.3, 0.1)):
+            length = math.sqrt(sum(x * x for x in direction))
+            expected = tuple(x / length for x in direction)
+            actual = uv_to_direction(*direction_to_uv(direction))
+            for a, b in zip(actual, expected):
+                self.assertAlmostEqual(a, b, places=6)
+
+    def test_atlas_domain_has_no_lower_hemisphere(self):
+        for x in range(9):
+            for y in range(9):
+                d = uv_to_direction(x / 8, y / 8)
+                self.assertGreaterEqual(d[2], -1e-10)
+                self.assertAlmostEqual(sum(a * a for a in d), 1)
+
+    def test_strip_bounds_preserve_empty_and_edge_pixels(self):
+        rows = [[0, 1, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0], [1, 0, 0, 0]]
+        self.assertEqual(strip_bounds(rows, 2), [(1, 4), (0, 1)])
+        self.assertEqual(strip_bounds([[0, 0], [0, 0]], 2), [None, None])
+
+
+if __name__ == '__main__':
+    unittest.main()
