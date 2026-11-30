@@ -1,0 +1,363 @@
+import SwiftUI
+import RealityKit
+import simd
+
+#if os(macOS)
+import AppKit
+private typealias PlatformColor = NSColor
+#else
+import UIKit
+private typealias PlatformColor = UIColor
+#endif
+
+@main
+struct KareliaDemoApp: App {
+    var body: some SwiftUI.Scene {
+        #if os(macOS)
+        WindowGroup { KareliaContentView() }.defaultSize(width: 1100, height: 850)
+        #else
+        WindowGroup { KareliaContentView() }
+        #endif
+    }
+}
+
+private struct KareliaManifest: Decodable {
+    struct Center: Decodable { let lat: Double, lon: Double }
+    let center: Center
+    let extentM: Float
+    let heightShape: [Int]
+    let shape: [Int]
+    let pixelSizeM: Int
+    let referenceDate: String
+    let currentDate: String
+    let fallbackDate: String
+    let attribution: [String]
+}
+
+private struct TreeManifest: Decodable { let orthoScale: Float }
+private struct Candidate: Decodable { let x: Float, y: Float, pixels: Int, classId: Int; let lat: Double, lon: Double }
+private struct RecentSources: Decodable {
+    struct Entry: Decodable { let date: String, pixelCount: Int }
+    let pixelCount: Int
+    let sources: [Entry]
+}
+
+@MainActor
+private final class KareliaController: ObservableObject {
+    @Published var status = "Загрузка геоданных…"
+    @Published var layerIndex = 0
+    @Published var showAttribution = false
+    @Published var recentLabel = "Составной слой; даты см. в источниках"
+    @Published var selectedCandidate = ""
+    let view: ARView
+    let anchor = AnchorEntity(world: .zero)
+    let camera = PerspectiveCamera()
+    var terrain: ModelEntity?
+    var trees: ModelEntity?
+    var treeMaterial: CustomMaterial?
+    var atlasScale: Float = 0
+    var terrainMaterials = [UnlitMaterial]()
+    var heightField: KareliaHeightField?
+    var landcover: KareliaLandcover?
+    var manifest: KareliaManifest?
+    var targetEast: Float = 0
+    var targetSouth: Float = 0
+    var distance: Float = 1600 // RealityKit units; one unit represents 100 m.
+    var angle: Float = .pi / 4
+    var forestCentre: SIMD2<Float>?
+    var treeCount = 0
+    var candidates = [Candidate]()
+    var candidateIndex = -1
+
+    init() {
+        #if os(macOS)
+        view = ARView(frame: .zero)
+        #else
+        view = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        #endif
+        do { try setup() } catch { status = "Ошибка загрузки: \(error)" }
+    }
+
+    private func asset(_ name: String, _ ext: String, subdirectory: String? = nil) throws -> URL {
+        guard let url = Bundle.main.url(forResource: name, withExtension: ext, subdirectory: subdirectory) else {
+            throw NSError(domain: "Missing \(subdirectory ?? "")/\(name).\(ext)", code: 1)
+        }
+        return url
+    }
+
+    private func setup() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let manifest = try decoder.decode(KareliaManifest.self,
+            from: Data(contentsOf: asset("manifest", "json", subdirectory: "Karelia")))
+        guard manifest.heightShape.count == 2, manifest.heightShape[0] == manifest.heightShape[1],
+              manifest.shape.count == 2 else { throw NSError(domain: "Invalid raster dimensions", code: 1) }
+        let raw = try Data(contentsOf: asset("elevation", "f32", subdirectory: "Karelia"))
+        let side = manifest.heightShape[0]
+        guard side > 1, raw.count == side * side * 4 else { throw NSError(domain: "Invalid elevation bytes", code: 1) }
+        let elevations: [Float] = raw.withUnsafeBytes { bytes in
+            (0..<(side * side)).map { index in
+                Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)))
+            }
+        }
+        let field = try KareliaHeightField(extentMeters: manifest.extentM, side: side, heights: elevations)
+        let cover = try KareliaLandcover(extentMeters: manifest.extentM, width: manifest.shape[1],
+            height: manifest.shape[0], pixels: Array(Data(contentsOf: asset("landcover", "u8", subdirectory: "Karelia"))))
+        self.manifest = manifest
+        let displayField = try downsample(field)
+        self.heightField = displayField
+        self.landcover = cover
+        candidates = try decoder.decode([Candidate].self,
+            from: Data(contentsOf: asset("candidate-centers", "json", subdirectory: "Karelia")))
+        let recent = try decoder.decode(RecentSources.self,
+            from: Data(contentsOf: asset("recent-sources", "json", subdirectory: "Karelia")))
+        if let newest = recent.sources.first, recent.pixelCount > 0 {
+            let percent = 100 * Double(newest.pixelCount) / Double(recent.pixelCount)
+            recentLabel = String(format: "%@: %.1f%%; остальное — октябрь и август 2026.", newest.date, percent)
+        }
+        #if os(macOS)
+        view.environment.background = .color(PlatformColor(calibratedRed: 0.58, green: 0.72, blue: 0.78, alpha: 1))
+        #else
+        view.environment.background = .color(PlatformColor(red: 0.58, green: 0.72, blue: 0.78, alpha: 1))
+        #endif
+        view.scene.addAnchor(anchor)
+        anchor.addChild(camera)
+        camera.camera.fieldOfViewInDegrees = 45
+        camera.camera.near = 0.01
+        camera.camera.far = 5000
+        let mesh = try makeTerrain(displayField)
+        terrainMaterials = try ["recent-display", "satellite-display", "candidate-overlay", "cover-map"].map { name in
+            let texture = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
+                                                   options: .init(semantic: .color))
+            var mat = UnlitMaterial()
+            mat.color = .init(tint: .white, texture: .init(texture))
+            return mat
+        }
+        let terrain = ModelEntity(mesh: mesh, materials: [terrainMaterials[0]])
+        self.terrain = terrain
+        anchor.addChild(terrain)
+
+        let tree = try decoder.decode(TreeManifest.self, from: Data(contentsOf: asset("manifest", "json", subdirectory: "KareliaTree")))
+        // The fir fixture was prepared at 24% scale; enlarge it for plausible mature trees.
+        atlasScale = tree.orthoScale * 3 / 100
+        let (entity, material) = try GPUImpostor.make(scale: atlasScale,
+            atlasURL: asset("atlas", "png", subdirectory: "KareliaTree"),
+            metadataURL: asset("metadata", "png", subdirectory: "KareliaTree"), focusedView: true)
+        trees = entity
+        treeMaterial = material
+        entity.isEnabled = false
+        anchor.addChild(entity)
+        updateCamera()
+    }
+
+    private func downsample(_ field: KareliaHeightField) throws -> KareliaHeightField {
+        // The 800 m mesh is for overview. Use this same surface for tree roots.
+        let indicesInSource = Array(Swift.stride(from: 0, to: field.side, by: 4))
+        guard indicesInSource.last == field.side - 1 else { throw NSError(domain: "Unsupported elevation grid", code: 1) }
+        let n = indicesInSource.count
+        let heights = indicesInSource.flatMap { z in indicesInSource.map { x in field.heights[z * field.side + x] } }
+        return try KareliaHeightField(extentMeters: field.extentMeters, side: n, heights: heights)
+    }
+
+    private func makeTerrain(_ field: KareliaHeightField) throws -> MeshResource {
+        let n = field.side
+        var positions = [SIMD3<Float>](), uv = [SIMD2<Float>](), indices = [UInt32]()
+        positions.reserveCapacity(n * n)
+        uv.reserveCapacity(n * n)
+        for z in 0..<n {
+            for x in 0..<n {
+                let u = Float(x) / Float(n - 1), v = Float(z) / Float(n - 1)
+                positions.append([(u - 0.5) * field.extentMeters / 100,
+                                  field.heights[z * n + x] / 100,
+                                  (v - 0.5) * field.extentMeters / 100])
+                uv.append([u, 1 - v])
+                if x < n - 1 && z < n - 1 {
+                    let a = UInt32(z * n + x), b = a + 1, c = a + UInt32(n), d = c + 1
+                    indices += [a, c, b, b, c, d]
+                }
+            }
+        }
+        var descriptor = MeshDescriptor(name: "karelia-utm-terrain")
+        descriptor.positions = .init(positions)
+        descriptor.textureCoordinates = .init(uv)
+        descriptor.primitives = .triangles(indices)
+        return try MeshResource.generate(from: [descriptor])
+    }
+
+    func setLayer(_ index: Int) {
+        guard terrainMaterials.indices.contains(index) else { return }
+        layerIndex = index
+        terrain?.model?.materials = [terrainMaterials[index]]
+    }
+
+    func zoom(_ factor: Float) { distance = max(0.15, min(2400, distance * factor)); updateCamera() }
+    func nearTrees() {
+        if let cover = landcover, cover.value(east: targetEast, south: targetSouth) != 2 {
+            search: for radius in stride(from: Float(100), through: 2000, by: 100) {
+                for direction in 0..<24 {
+                    let angle = Float(direction) * 2 * .pi / 24
+                    let east = targetEast + cos(angle) * radius
+                    let south = targetSouth + sin(angle) * radius
+                    if cover.value(east: east, south: south) == 2 {
+                        targetEast = east
+                        targetSouth = south
+                        break search
+                    }
+                }
+            }
+        }
+        distance = 0.25
+        updateCamera()
+    }
+    func rotate() { angle += .pi / 4; updateCamera() }
+    func nextCandidate() {
+        guard !candidates.isEmpty, let manifest else { return }
+        candidateIndex = (candidateIndex + 1) % candidates.count
+        let candidate = candidates[candidateIndex]
+        targetEast = (candidate.x / Float(manifest.shape[1]) - 0.5) * manifest.extentM
+        targetSouth = (candidate.y / Float(manifest.shape[0]) - 0.5) * manifest.extentM
+        let hectares = Double(candidate.pixels) * Double(manifest.pixelSizeM * manifest.pixelSizeM) / 10_000
+        let period = candidate.classId == 5 ? "2025–2026" : "2021–2026, неопределённо"
+        selectedCandidate = String(format: "Центр ≈ %.4f, %.4f · ≈ %.1f га · %@", candidate.lat, candidate.lon, hectares, period)
+        distance = 10
+        setLayer(2)
+        updateCamera()
+    }
+    func pan(east: Float, south: Float) {
+        let step = max(250, distance * 40)
+        targetEast = max(-49_000, min(49_000, targetEast + east * step))
+        targetSouth = max(-49_000, min(49_000, targetSouth + south * step))
+        updateCamera()
+    }
+    func overview() { targetEast = 0; targetSouth = 0; distance = 1600; updateCamera() }
+
+    private func updateCamera() {
+        guard let field = heightField else { return }
+        let height = field.elevation(east: targetEast, south: targetSouth) / 100
+        let target = SIMD3<Float>(targetEast / 100, height, targetSouth / 100)
+        let position = target + SIMD3<Float>(sin(angle) * distance * 0.78, distance * 0.8,
+                                             cos(angle) * distance * 0.78)
+        camera.look(at: target, from: position, relativeTo: nil)
+        if distance < 50 {
+            let center = SIMD2<Float>(targetEast, targetSouth)
+            if forestCentre == nil || simd_distance(center, forestCentre!) > 250 {
+                do { try rebuildTrees(center: center) } catch { status = "Ошибка леса: \(error)"; return }
+            }
+            trees?.isEnabled = treeCount > 0
+            if var material = treeMaterial {
+                material.custom.value = [position.x, position.y, position.z, atlasScale]
+                trees?.model?.materials = [material]
+                treeMaterial = material
+            }
+        } else { trees?.isEnabled = false }
+        guard let manifest else { return }
+        status = "100 × 100 км · \(manifest.pixelSizeM) м/пиксель · изменения: 2025–2026"
+    }
+
+    private func rebuildTrees(center: SIMD2<Float>) throws {
+        guard let field = heightField, let cover = landcover, let trees, let model = trees.model else { return }
+        // Trees are procedural illustrations sampled only on 2021 tree-cover cells.
+        var points = [SIMD3<Float>]()
+        points.reserveCapacity(30_000)
+        var state: UInt64 = UInt64(bitPattern: Int64(center.x.rounded())) &* 31 &+ UInt64(bitPattern: Int64(center.y.rounded()))
+        func random() -> Float {
+            state &+= 0x9E3779B97F4A7C15
+            var v = state
+            v = (v ^ (v >> 30)) &* 0xBF58476D1CE4E5B9
+            v = (v ^ (v >> 27)) &* 0x94D049BB133111EB
+            return Float((v ^ (v >> 31)) >> 40) / Float(1 << 24)
+        }
+        for _ in 0..<90_000 {
+            let east = center.x + (random() - 0.5) * 1000
+            let south = center.y + (random() - 0.5) * 1000
+            guard cover.value(east: east, south: south) == 2 else { continue }
+            points.append([east / 100, field.elevation(east: east, south: south) / 100, south / 100])
+            if points.count == 30_000 { break }
+        }
+        treeCount = points.count
+        guard !points.isEmpty else { trees.isEnabled = false; forestCentre = center; return }
+        let data = try LowLevelInstanceData(instanceCount: points.count)
+        data.withMutableTransforms { transforms in
+            for (index, point) in points.enumerated() {
+                var matrix = matrix_identity_float4x4
+                matrix.columns.3 = [point.x, point.y, point.z, 1]
+                transforms[index] = matrix
+            }
+        }
+        let margin: Float = 7
+        let box = BoundingBox(min: [center.x / 100 - margin, -5, center.y / 100 - margin],
+                              max: [center.x / 100 + margin, 10, center.y / 100 + margin])
+        trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: box))
+        forestCentre = center
+    }
+}
+
+#if os(macOS)
+private struct KareliaRealityView: NSViewRepresentable {
+    let view: ARView
+    func makeNSView(context: Context) -> ARView { view }
+    func updateNSView(_ view: ARView, context: Context) {}
+}
+#else
+private struct KareliaRealityView: UIViewRepresentable {
+    let view: ARView
+    func makeUIView(context: Context) -> ARView { view }
+    func updateUIView(_ view: ARView, context: Context) {}
+}
+#endif
+
+private struct KareliaContentView: View {
+    @StateObject private var controller = KareliaController()
+    var body: some View {
+        VStack(spacing: 8) {
+            KareliaRealityView(view: controller.view).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text(controller.status).font(.caption)
+            Text(controller.layerIndex == 0
+                ? controller.recentLabel
+                : controller.layerIndex == 3
+                ? "Синий — вода, зелёный — лес, фиолетовый — заболоченные земли (WorldCover 2021)."
+                : controller.layerIndex == 2
+                ? "Оранжевый — возможное изменение 2025–2026; жёлтый — отличие от 2021. Требуется проверка."
+                : "Спутниковый снимок: 28–29 августа 2026.")
+                .font(.caption).foregroundStyle(.secondary)
+            if !controller.selectedCandidate.isEmpty {
+                Text(controller.selectedCandidate).font(.caption).textSelection(.enabled)
+            }
+            HStack {
+                Button("Обзор") { controller.overview() }
+                Button("К деревьям") { controller.nearTrees() }
+                Button("−") { controller.zoom(2) }
+                Button("+") { controller.zoom(0.5) }
+                Button("↻") { controller.rotate() }
+            }.buttonStyle(.bordered)
+            HStack {
+                Button("←") { controller.pan(east: -1, south: 0) }
+                Button("↑") { controller.pan(east: 0, south: -1) }
+                Button("↓") { controller.pan(east: 0, south: 1) }
+                Button("→") { controller.pan(east: 1, south: 0) }
+            }.buttonStyle(.bordered)
+            Picker("Слой", selection: Binding(get: { controller.layerIndex }, set: { controller.setLayer($0) })) {
+                Text("Ноябрь").tag(0)
+                Text("Лето").tag(1)
+                Text("Изменения").tag(2)
+                Text("Покров").tag(3)
+            }.pickerStyle(.segmented)
+            HStack {
+                Button("Следующий участок") { controller.nextCandidate() }
+                    .disabled(controller.candidates.isEmpty)
+                Button("Источники") { controller.showAttribution = true }
+            }.padding(.bottom, 4)
+        }
+        .sheet(isPresented: $controller.showAttribution) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Источники и ограничения").font(.title2.bold())
+                    Text("Спутниковые снимки Sentinel-2: 2025 и 2026; WorldCover: 2021; Copernicus DEM. Деревья созданы процедурно, а изменения леса являются предварительной оценкой.")
+                    Text("Модель пихты: Fir Tree 01, Rico Cilliers / Poly Haven, CC0. Размер и расположение деревьев сгенерированы для визуализации.")
+                    ForEach(controller.manifest?.attribution ?? [], id: \.self) { Text($0).font(.caption) }
+                    Button("Закрыть") { controller.showAttribution = false }
+                }.padding()
+            }.frame(minWidth: 300, minHeight: 300)
+        }
+    }
+}

@@ -7,43 +7,69 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A11700000000000000000001 /* LandscapeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = A11700000000000000000002 /* LandscapeGeometry.swift */; };
+		0529EDB8EB21B9E939B0D5BC /* KareliaDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F41798450CDEF152576E1F /* KareliaDemo.swift */; };
 		0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */; };
 		0F4F4784BAFD5A571FE82541 /* terrain_kit.json in Resources */ = {isa = PBXBuildFile; fileRef = 5E26F0E1570E4B9004737E08 /* terrain_kit.json */; };
+		13CE7FC7E259AF058BD46BA5 /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
+		1E5AAF2B3C447746C27C43A9 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
+		230A901CB6ADBD934CD6F4DC /* KareliaTree in Resources */ = {isa = PBXBuildFile; fileRef = 0005C9A6F97A499E8DFB6828 /* KareliaTree */; };
 		2856B87E7797D4682AEF8D2A /* source_opacity.png in Resources */ = {isa = PBXBuildFile; fileRef = 29DCDA3C976006C8466AB41E /* source_opacity.png */; };
 		29A51E053DD4A4121022737C /* depth_atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = DB5BE52C7BEA5F90D7AD77D1 /* depth_atlas.png */; };
+		2B4CD27921AFACCDC0EC6F64 /* KareliaGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */; };
+		2FF7957C72AF5DB446D74F5D /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
 		324DEF64893A38C0404AA4AF /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
 		3B8AFB96114D2F951455EC91 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
+		3DB1390D9C1948DCDAEDF332 /* KareliaGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */; };
+		42A30D497299B6E5C752874C /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
+		54706C3DBCC036CC3EE87158 /* LandscapeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C5C45980F18DA219E797DE1 /* LandscapeGeometry.swift */; };
+		5C40CB87887BDCF104E42343 /* KareliaDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F41798450CDEF152576E1F /* KareliaDemo.swift */; };
+		5E873964ADB591296671601B /* Karelia in Resources */ = {isa = PBXBuildFile; fileRef = C8C91489180529D3E0C5AD15 /* Karelia */; };
 		6F8CF79A6081E54F80966C42 /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
+		6FDD41EE6949632AF9FA061A /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
 		754D2A368B30D35D2D1DFF54 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
 		7BDC51CBACC632E3540D2183 /* terrain_kit.bin in Resources */ = {isa = PBXBuildFile; fileRef = F6A7D80810C9013747F759F4 /* terrain_kit.bin */; };
+		8386CBEAB563AA536A77969E /* KareliaGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */; };
+		85488D8242300AEF4592B41D /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
 		88380B2C3CEDF871D596F569 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
 		887B08872A90101BF554A1B3 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
 		9E23D85170C8322A2FC39F9C /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
+		A547D3244D8CC979C6AAC338 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
+		AB468B7228683F6573D3B6E4 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
+		BC4FE7913C540A33121EBBB8 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
+		C3082086EC2740B539FB6BF3 /* KareliaTree in Resources */ = {isa = PBXBuildFile; fileRef = 0005C9A6F97A499E8DFB6828 /* KareliaTree */; };
 		C39BA0D1C6F82BB9042D72B0 /* opacity.png in Resources */ = {isa = PBXBuildFile; fileRef = 3B0CB9BB711220490644C073 /* opacity.png */; };
+		D48F279234A3FDFC0F398FCD /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
 		E52EBAEA0DC4286240EAD76F /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
 		E973465DED0680653065DCA4 /* card_paw.png in Resources */ = {isa = PBXBuildFile; fileRef = 49C6F18AFE62D9D02105D74F /* card_paw.png */; };
+		ED9FB8CF2ADECAA4A9B49ED0 /* Karelia in Resources */ = {isa = PBXBuildFile; fileRef = C8C91489180529D3E0C5AD15 /* Karelia */; };
+		F2B541EC59D48E295E22CA34 /* KareliaGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */; };
 		F7B3EE9159926C2160B61250 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
 		F96367BBFE3D0D780516BA86 /* ImpostorMobileProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */; };
 		FCF0A69A5271EC4DF5618AC6 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A11700000000000000000002 /* LandscapeGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeGeometry.swift; sourceTree = "<group>"; };
+		0005C9A6F97A499E8DFB6828 /* KareliaTree */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KareliaTree; path = Resources/KareliaTree; sourceTree = SOURCE_ROOT; };
 		05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GPUImpostor.swift; sourceTree = "<group>"; };
 		29DCDA3C976006C8466AB41E /* source_opacity.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = source_opacity.png; sourceTree = "<group>"; };
 		2AF4F15EC213AC63B55240B0 /* TreeImpostorIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TreeImpostorIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B0CB9BB711220490644C073 /* opacity.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = opacity.png; sourceTree = "<group>"; };
+		3E3A8CE3879100FFE941C288 /* KareliaIOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = KareliaIOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		49C6F18AFE62D9D02105D74F /* card_paw.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = card_paw.png; sourceTree = "<group>"; };
 		4E46B7ECD56483B34741C10E /* atlas.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = atlas.png; sourceTree = "<group>"; };
+		52F41798450CDEF152576E1F /* KareliaDemo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaDemo.swift; sourceTree = "<group>"; };
 		5E26F0E1570E4B9004737E08 /* terrain_kit.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = terrain_kit.json; sourceTree = "<group>"; };
 		6946BAED32DB388BE3AAB516 /* metadata.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = metadata.png; sourceTree = "<group>"; };
+		8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaGeometry.swift; sourceTree = "<group>"; };
+		8C5C45980F18DA219E797DE1 /* LandscapeGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeGeometry.swift; sourceTree = "<group>"; };
 		99248021FF95C1F72EE6B241 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
 		9F04976554F468D271EB2396 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TreeImpostorMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorMobileProbe.swift; sourceTree = "<group>"; };
 		C88CAE1EC5B8A50E02ED554B /* Impostor.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = Impostor.metal; sourceTree = "<group>"; };
+		C8C91489180529D3E0C5AD15 /* Karelia */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Karelia; path = Resources/Karelia; sourceTree = SOURCE_ROOT; };
 		DB5BE52C7BEA5F90D7AD77D1 /* depth_atlas.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = depth_atlas.png; sourceTree = "<group>"; };
+		DBB5A08FB25723BD7010C379 /* KareliaMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = KareliaMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F6A7D80810C9013747F759F4 /* terrain_kit.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = terrain_kit.bin; sourceTree = "<group>"; };
 		FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorLab.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -68,6 +94,8 @@
 		354EC8730182E70492AE2623 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				3E3A8CE3879100FFE941C288 /* KareliaIOS.app */,
+				DBB5A08FB25723BD7010C379 /* KareliaMac.app */,
 				2AF4F15EC213AC63B55240B0 /* TreeImpostorIOS.app */,
 				B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */,
 			);
@@ -78,7 +106,7 @@
 			isa = PBXGroup;
 			children = (
 				FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */,
-				A11700000000000000000002 /* LandscapeGeometry.swift */,
+				8C5C45980F18DA219E797DE1 /* LandscapeGeometry.swift */,
 			);
 			name = macOS;
 			path = Sources/macOS;
@@ -89,6 +117,7 @@
 			children = (
 				05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */,
 				C88CAE1EC5B8A50E02ED554B /* Impostor.metal */,
+				8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */,
 			);
 			name = Shared;
 			path = Sources/Shared;
@@ -97,12 +126,24 @@
 		C5616BB4A99147CFDD39F197 = {
 			isa = PBXGroup;
 			children = (
+				C8C91489180529D3E0C5AD15 /* Karelia */,
+				0005C9A6F97A499E8DFB6828 /* KareliaTree */,
 				F963652AE77D630DECA1A811 /* iOS */,
+				EF8E13229DDB62494323A75C /* KareliaApp */,
 				594C795E4DE459A0956160BA /* macOS */,
 				2EBAAD7FA202B35EC251693B /* Resources */,
 				A18DA060E54E2D3CE946D863 /* Shared */,
 				354EC8730182E70492AE2623 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		EF8E13229DDB62494323A75C /* KareliaApp */ = {
+			isa = PBXGroup;
+			children = (
+				52F41798450CDEF152576E1F /* KareliaDemo.swift */,
+			);
+			name = KareliaApp;
+			path = Sources/KareliaApp;
 			sourceTree = "<group>";
 		};
 		F963652AE77D630DECA1A811 /* iOS */ = {
@@ -136,6 +177,24 @@
 			productReference = 2AF4F15EC213AC63B55240B0 /* TreeImpostorIOS.app */;
 			productType = "com.apple.product-type.application";
 		};
+		66658FF676C60D67C0A5D75A /* KareliaMac */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 74573DAAD66A29F2859C63E0 /* Build configuration list for PBXNativeTarget "KareliaMac" */;
+			buildPhases = (
+				23675148AB5D10D6AB55A15A /* Sources */,
+				C15833921A9F84CC61ED9345 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KareliaMac;
+			packageProductDependencies = (
+			);
+			productName = KareliaMac;
+			productReference = DBB5A08FB25723BD7010C379 /* KareliaMac.app */;
+			productType = "com.apple.product-type.application";
+		};
 		C985178F12CFCCD64AC63BA9 /* TreeImpostorMac */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 23F0D794D03C20BC1F46665C /* Build configuration list for PBXNativeTarget "TreeImpostorMac" */;
@@ -152,6 +211,24 @@
 			);
 			productName = TreeImpostorMac;
 			productReference = B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */;
+			productType = "com.apple.product-type.application";
+		};
+		F34889752CD5B5FF8D53F747 /* KareliaIOS */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A5D581D790F9BB53C317174D /* Build configuration list for PBXNativeTarget "KareliaIOS" */;
+			buildPhases = (
+				BF7111BC08B90D4E5F092524 /* Sources */,
+				7F0BDC9ABF5C7D3D4AF32CFD /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = KareliaIOS;
+			packageProductDependencies = (
+			);
+			productName = KareliaIOS;
+			productReference = 3E3A8CE3879100FFE941C288 /* KareliaIOS.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -181,11 +258,25 @@
 			targets = (
 				C985178F12CFCCD64AC63BA9 /* TreeImpostorMac */,
 				3FDB3622D983466CE5757DD9 /* TreeImpostorIOS */,
+				66658FF676C60D67C0A5D75A /* KareliaMac */,
+				F34889752CD5B5FF8D53F747 /* KareliaIOS */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		7F0BDC9ABF5C7D3D4AF32CFD /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				ED9FB8CF2ADECAA4A9B49ED0 /* Karelia in Resources */,
+				C3082086EC2740B539FB6BF3 /* KareliaTree in Resources */,
+				42A30D497299B6E5C752874C /* atlas.png in Resources */,
+				2FF7957C72AF5DB446D74F5D /* manifest.json in Resources */,
+				13CE7FC7E259AF058BD46BA5 /* metadata.png in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		801C27746C08DDAF20A6156F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -199,6 +290,18 @@
 				2856B87E7797D4682AEF8D2A /* source_opacity.png in Resources */,
 				7BDC51CBACC632E3540D2183 /* terrain_kit.bin in Resources */,
 				0F4F4784BAFD5A571FE82541 /* terrain_kit.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		C15833921A9F84CC61ED9345 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5E873964ADB591296671601B /* Karelia in Resources */,
+				230A901CB6ADBD934CD6F4DC /* KareliaTree in Resources */,
+				D48F279234A3FDFC0F398FCD /* atlas.png in Resources */,
+				1E5AAF2B3C447746C27C43A9 /* manifest.json in Resources */,
+				6FDD41EE6949632AF9FA061A /* metadata.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -222,6 +325,29 @@
 				F7B3EE9159926C2160B61250 /* GPUImpostor.swift in Sources */,
 				88380B2C3CEDF871D596F569 /* Impostor.metal in Sources */,
 				F96367BBFE3D0D780516BA86 /* ImpostorMobileProbe.swift in Sources */,
+				2B4CD27921AFACCDC0EC6F64 /* KareliaGeometry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		23675148AB5D10D6AB55A15A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A547D3244D8CC979C6AAC338 /* GPUImpostor.swift in Sources */,
+				85488D8242300AEF4592B41D /* Impostor.metal in Sources */,
+				0529EDB8EB21B9E939B0D5BC /* KareliaDemo.swift in Sources */,
+				3DB1390D9C1948DCDAEDF332 /* KareliaGeometry.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BF7111BC08B90D4E5F092524 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BC4FE7913C540A33121EBBB8 /* GPUImpostor.swift in Sources */,
+				AB468B7228683F6573D3B6E4 /* Impostor.metal in Sources */,
+				5C40CB87887BDCF104E42343 /* KareliaDemo.swift in Sources */,
+				F2B541EC59D48E295E22CA34 /* KareliaGeometry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -232,7 +358,8 @@
 				FCF0A69A5271EC4DF5618AC6 /* GPUImpostor.swift in Sources */,
 				887B08872A90101BF554A1B3 /* Impostor.metal in Sources */,
 				0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */,
-				A11700000000000000000001 /* LandscapeGeometry.swift in Sources */,
+				8386CBEAB563AA536A77969E /* KareliaGeometry.swift in Sources */,
+				54706C3DBCC036CC3EE87158 /* LandscapeGeometry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -303,6 +430,21 @@
 			};
 			name = Debug;
 		};
+		2B2020029011DFF53D916796 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.karelia.mac;
+				SDKROOT = macosx;
+			};
+			name = Debug;
+		};
 		2CD951352FA9DAEEB41031C8 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -335,6 +477,38 @@
 			};
 			name = Release;
 		};
+		64A92D25606E3758FC9A7C4C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.karelia.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		6FCA239545C29787A28AA751 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.karelia.ios;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		7058323B4D19DBAEB404A3ED /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -349,6 +523,21 @@
 				SDKROOT = macosx;
 			};
 			name = Debug;
+		};
+		720605ECD94AC18DFCC82BE5 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				COMBINE_HIDPI_IMAGES = YES;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.education";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.realitykitimpostors.karelia.mac;
+				SDKROOT = macosx;
+			};
+			name = Release;
 		};
 		EAA987DFB101FBD419BD23C2 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -445,11 +634,29 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		74573DAAD66A29F2859C63E0 /* Build configuration list for PBXNativeTarget "KareliaMac" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2B2020029011DFF53D916796 /* Debug */,
+				720605ECD94AC18DFCC82BE5 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		81F9D0E8205C128F25398628 /* Build configuration list for PBXProject "RealityKitTreeImpostors" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				1B31FE9B38A844DEFBAD1F33 /* Debug */,
 				EAA987DFB101FBD419BD23C2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A5D581D790F9BB53C317174D /* Build configuration list for PBXNativeTarget "KareliaIOS" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				64A92D25606E3758FC9A7C4C /* Debug */,
+				6FCA239545C29787A28AA751 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

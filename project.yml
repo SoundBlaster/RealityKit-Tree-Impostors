@@ -72,3 +72,48 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
           - UIInterfaceOrientationPortrait
+  KareliaMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/KareliaApp
+      - path: Sources/Shared
+      - path: Resources/Karelia
+        type: folder
+        buildPhase: resources
+      - path: Resources/KareliaTree
+        type: folder
+        buildPhase: resources
+      - path: Resources/manifest.json
+        buildPhase: resources
+      - path: Resources/atlas.png
+        buildPhase: resources
+      - path: Resources/metadata.png
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.realitykitimpostors.karelia.mac
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.education
+  KareliaIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/KareliaApp
+      - path: Sources/Shared
+      - path: Resources/Karelia
+        type: folder
+        buildPhase: resources
+      - path: Resources/KareliaTree
+        type: folder
+        buildPhase: resources
+      - path: Resources/manifest.json
+        buildPhase: resources
+      - path: Resources/atlas.png
+        buildPhase: resources
+      - path: Resources/metadata.png
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.realitykitimpostors.karelia.ios
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
