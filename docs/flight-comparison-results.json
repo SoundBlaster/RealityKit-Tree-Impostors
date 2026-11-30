@@ -1,0 +1,432 @@
+{
+  "date": "2026-11-30",
+  "host": "Apple M4 Pro, macOS 27.0, Debug",
+  "fixture": "Poly Haven Fir Tree 01; 512px atlas views; focused three-view blend",
+  "measuredBinarySha256": "f107109a28e4ce14a0815d0af7a5e2af73cf7015ca3d8f6d007b89503a16e2fb",
+  "measuredMetalLibrarySha256": "6989f58a32d8f3145b9e5f63cb354051541f37739987c671d7bb2c3777945154",
+  "protocol": "ABBA: strips/single/single/strips, 8 s warmup and same 70 s terrain-following route; each run reset to route phase 0, 50k instances, RealityKit statistics and Metal HUD enabled.",
+  "hudCoverageNote": "Metal HUD writes batches. Excluded first/last batches within measurement markers. Sum of remaining present intervals / measurement duration estimates coverage; skipped HUD data and small frame-counter discontinuities are not imputed. Do not treat low-coverage HUD statistics as full-route values.",
+  "caveat": "SceneEvents.Update cadence is not guaranteed display FPS; Metal HUD frame intervals and GPU command buffer time describe recorded frames, not overdraw counters or the whole route when logging has gaps.",
+  "records": [
+    {
+      "log": "flight-hud-resumed-eight-strips-1.log",
+      "logSha256": "4b123022f571e908a1a7df4d848821c05c861632d8d8aa3d1d126aff1df981cd",
+      "hudCoverageSufficientForComparison": false,
+      "statistics": {
+        "benchmark": {
+          "batchSize": "spatial-variable",
+          "configuredBatches": 64,
+          "configuredInstances": 50000,
+          "displayScale": 2,
+          "frameIntervalMsMax": 258.2570016384125,
+          "frameIntervalMsMedian": 8.332083001732826,
+          "frameIntervalMsP95": 9.480833075940609,
+          "geometry": "eight-strips",
+          "layout": "terrain-flight",
+          "measurementSeconds": 70.00061254166576,
+          "mode": "flight",
+          "note": "RealityKit SceneEvents.Update cadence on a 70-second repeated camera route; not GPU or guaranteed presented-frame time",
+          "phaseBins": [
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.876083582639694,
+              "phaseStartSeconds": 0,
+              "samples": 1199,
+              "updatesPerSecond": 119.9
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.161042049527168,
+              "phaseStartSeconds": 10,
+              "samples": 1114,
+              "updatesPerSecond": 111.4
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.254874661564827,
+              "phaseStartSeconds": 20,
+              "samples": 1199,
+              "updatesPerSecond": 119.9
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.587791748344898,
+              "phaseStartSeconds": 30,
+              "samples": 1198,
+              "updatesPerSecond": 119.8
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.316416457295418,
+              "phaseStartSeconds": 40,
+              "samples": 1197,
+              "updatesPerSecond": 119.7
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 8.746208623051643,
+              "phaseStartSeconds": 50,
+              "samples": 1200,
+              "updatesPerSecond": 120
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.641041979193687,
+              "phaseStartSeconds": 60,
+              "samples": 1197,
+              "updatesPerSecond": 119.7
+            }
+          ],
+          "samples": 8304,
+          "samplesOver16_67ms": 14,
+          "samplesOver33_33ms": 6,
+          "seed": 42,
+          "thermalStateEnd": 0,
+          "thermalStateStart": 0,
+          "viewportPoints": [
+            1100,
+            590
+          ],
+          "warmupSeconds": 8
+        },
+        "hudBlocksWithinMarkers": 69,
+        "hudBlocksUsed": 67,
+        "hudFrames": 6566,
+        "hudCapturedSeconds": 54.832390000007884,
+        "hudCoverageFraction": 0.7833130026879487,
+        "counterOverlapEstimate": 2,
+        "counterGapEstimate": 2,
+        "hudFps": 119.74674093175686,
+        "presentInterval": {
+          "meanMs": 8.350957965275663,
+          "medianMs": 8.33,
+          "p95Ms": 8.33,
+          "p99Ms": 8.33
+        },
+        "gpuTime": {
+          "meanMs": 5.716058483094731,
+          "medianMs": 5.65,
+          "p95Ms": 7.88,
+          "p99Ms": 8.94
+        },
+        "framesOver16_67ms": 14,
+        "framesOver33_33ms": 0
+      }
+    },
+    {
+      "log": "flight-hud-resumed-single-1.log",
+      "logSha256": "b58033477a814058b2ff5c9d5089fea33a361576e514aa51a0ea84dbffcaecd0",
+      "hudCoverageSufficientForComparison": false,
+      "statistics": {
+        "benchmark": {
+          "batchSize": "spatial-variable",
+          "configuredBatches": 64,
+          "configuredInstances": 50000,
+          "displayScale": 2,
+          "frameIntervalMsMax": 45.998167246580124,
+          "frameIntervalMsMedian": 8.333208039402962,
+          "frameIntervalMsP95": 31.2434583902359,
+          "geometry": "single",
+          "layout": "terrain-flight",
+          "measurementSeconds": 70.0060054166679,
+          "mode": "flight",
+          "note": "RealityKit SceneEvents.Update cadence on a 70-second repeated camera route; not GPU or guaranteed presented-frame time",
+          "phaseBins": [
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 31.60233423113823,
+              "phaseStartSeconds": 0,
+              "samples": 812,
+              "updatesPerSecond": 81.2
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 31.53408318758011,
+              "phaseStartSeconds": 10,
+              "samples": 766,
+              "updatesPerSecond": 76.6
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 31.30495920777321,
+              "phaseStartSeconds": 20,
+              "samples": 797,
+              "updatesPerSecond": 79.7
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 39.51916843652725,
+              "phaseStartSeconds": 30,
+              "samples": 598,
+              "updatesPerSecond": 59.8
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 37.04662621021271,
+              "phaseStartSeconds": 40,
+              "samples": 656,
+              "updatesPerSecond": 65.6
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.686125442385674,
+              "phaseStartSeconds": 50,
+              "samples": 1179,
+              "updatesPerSecond": 117.9
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.23345796763897,
+              "phaseStartSeconds": 60,
+              "samples": 1199,
+              "updatesPerSecond": 119.9
+            }
+          ],
+          "samples": 6007,
+          "samplesOver16_67ms": 1206,
+          "samplesOver33_33ms": 153,
+          "seed": 42,
+          "thermalStateEnd": 0,
+          "thermalStateStart": 0,
+          "viewportPoints": [
+            1100,
+            590
+          ],
+          "warmupSeconds": 8
+        },
+        "hudBlocksWithinMarkers": 36,
+        "hudBlocksUsed": 34,
+        "hudFrames": 3177,
+        "hudCapturedSeconds": 26.531130000001987,
+        "hudCoverageFraction": 0.37898362921997436,
+        "counterOverlapEstimate": 2,
+        "counterGapEstimate": 2294,
+        "hudFps": 119.74612464677388,
+        "presentInterval": {
+          "meanMs": 8.351000944287064,
+          "medianMs": 8.33,
+          "p95Ms": 8.33,
+          "p99Ms": 8.33
+        },
+        "gpuTime": {
+          "meanMs": 6.169952785646836,
+          "medianMs": 6.08,
+          "p95Ms": 7.38,
+          "p99Ms": 9.34
+        },
+        "framesOver16_67ms": 8,
+        "framesOver33_33ms": 0
+      }
+    },
+    {
+      "log": "flight-hud-resumed-single-2.log",
+      "logSha256": "d63ea5f31f75bc2f203ce091eff3675fbb37aa38d99711d5d6019b8742f10062",
+      "hudCoverageSufficientForComparison": true,
+      "statistics": {
+        "benchmark": {
+          "batchSize": "spatial-variable",
+          "configuredBatches": 64,
+          "configuredInstances": 50000,
+          "displayScale": 2,
+          "frameIntervalMsMax": 24.96037445962429,
+          "frameIntervalMsMedian": 8.333125151693821,
+          "frameIntervalMsP95": 9.138625115156174,
+          "geometry": "single",
+          "layout": "terrain-flight",
+          "measurementSeconds": 70.0020578750009,
+          "mode": "flight",
+          "note": "RealityKit SceneEvents.Update cadence on a 70-second repeated camera route; not GPU or guaranteed presented-frame time",
+          "phaseBins": [
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.074125438928604,
+              "phaseStartSeconds": 0,
+              "samples": 1197,
+              "updatesPerSecond": 119.7
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.138833731412888,
+              "phaseStartSeconds": 10,
+              "samples": 1196,
+              "updatesPerSecond": 119.6
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.019083343446255,
+              "phaseStartSeconds": 20,
+              "samples": 1195,
+              "updatesPerSecond": 119.5
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.292375296354294,
+              "phaseStartSeconds": 30,
+              "samples": 1195,
+              "updatesPerSecond": 119.5
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.200291708111763,
+              "phaseStartSeconds": 40,
+              "samples": 1198,
+              "updatesPerSecond": 119.8
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.05454158782959,
+              "phaseStartSeconds": 50,
+              "samples": 1196,
+              "updatesPerSecond": 119.6
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.139583446085453,
+              "phaseStartSeconds": 60,
+              "samples": 1197,
+              "updatesPerSecond": 119.7
+            }
+          ],
+          "samples": 8374,
+          "samplesOver16_67ms": 5,
+          "samplesOver33_33ms": 0,
+          "seed": 42,
+          "thermalStateEnd": 0,
+          "thermalStateStart": 0,
+          "viewportPoints": [
+            1100,
+            590
+          ],
+          "warmupSeconds": 8
+        },
+        "hudBlocksWithinMarkers": 86,
+        "hudBlocksUsed": 84,
+        "hudFrames": 8232,
+        "hudCapturedSeconds": 68.78937000001076,
+        "hudCoverageFraction": 0.9826763967831407,
+        "counterOverlapEstimate": 7,
+        "counterGapEstimate": 7,
+        "hudFps": 119.66965244773593,
+        "presentInterval": {
+          "meanMs": 8.356337463556851,
+          "medianMs": 8.33,
+          "p95Ms": 8.33,
+          "p99Ms": 8.33
+        },
+        "gpuTime": {
+          "meanMs": 5.975251457725947,
+          "medianMs": 5.89,
+          "p95Ms": 7.42,
+          "p99Ms": 7.79
+        },
+        "framesOver16_67ms": 23,
+        "framesOver33_33ms": 0
+      }
+    },
+    {
+      "log": "flight-hud-resumed-eight-strips-2.log",
+      "logSha256": "78cf5506e0758c00d867d5b25dfc7ea0f6942f64ffe3f5115ab87da4c16f36d3",
+      "hudCoverageSufficientForComparison": true,
+      "statistics": {
+        "benchmark": {
+          "batchSize": "spatial-variable",
+          "configuredBatches": 64,
+          "configuredInstances": 50000,
+          "displayScale": 2,
+          "frameIntervalMsMax": 23.728040978312492,
+          "frameIntervalMsMedian": 8.333000354468822,
+          "frameIntervalMsP95": 9.516875259578228,
+          "geometry": "eight-strips",
+          "layout": "terrain-flight",
+          "measurementSeconds": 70.00707524999962,
+          "mode": "flight",
+          "note": "RealityKit SceneEvents.Update cadence on a 70-second repeated camera route; not GPU or guaranteed presented-frame time",
+          "phaseBins": [
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.32829175144434,
+              "phaseStartSeconds": 0,
+              "samples": 1198,
+              "updatesPerSecond": 119.8
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.273458272218704,
+              "phaseStartSeconds": 10,
+              "samples": 1195,
+              "updatesPerSecond": 119.5
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.437083266675472,
+              "phaseStartSeconds": 20,
+              "samples": 1194,
+              "updatesPerSecond": 119.4
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 10.006249882280827,
+              "phaseStartSeconds": 30,
+              "samples": 1191,
+              "updatesPerSecond": 119.1
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.92495846003294,
+              "phaseStartSeconds": 40,
+              "samples": 1192,
+              "updatesPerSecond": 119.2
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.521041996777058,
+              "phaseStartSeconds": 50,
+              "samples": 1198,
+              "updatesPerSecond": 119.8
+            },
+            {
+              "durationSeconds": 10,
+              "intervalMsP95": 9.921291843056679,
+              "phaseStartSeconds": 60,
+              "samples": 1191,
+              "updatesPerSecond": 119.1
+            }
+          ],
+          "samples": 8359,
+          "samplesOver16_67ms": 5,
+          "samplesOver33_33ms": 0,
+          "seed": 42,
+          "thermalStateEnd": 0,
+          "thermalStateStart": 0,
+          "viewportPoints": [
+            1100,
+            590
+          ],
+          "warmupSeconds": 8
+        },
+        "hudBlocksWithinMarkers": 86,
+        "hudBlocksUsed": 84,
+        "hudFrames": 8232,
+        "hudCapturedSeconds": 68.90614000001071,
+        "hudCoverageFraction": 0.9842739430827899,
+        "counterOverlapEstimate": 6,
+        "counterGapEstimate": 6,
+        "hudFps": 119.46685738018006,
+        "presentInterval": {
+          "meanMs": 8.370522351797861,
+          "medianMs": 8.33,
+          "p95Ms": 8.33,
+          "p99Ms": 8.33
+        },
+        "gpuTime": {
+          "meanMs": 5.789163022351798,
+          "medianMs": 5.81,
+          "p95Ms": 7.11,
+          "p99Ms": 7.62
+        },
+        "framesOver16_67ms": 37,
+        "framesOver33_33ms": 0
+      }
+    }
+  ]
+}

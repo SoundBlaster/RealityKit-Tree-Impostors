@@ -62,6 +62,9 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var updateSubscription: (any Cancellable)?
     var warmupStart: TimeInterval?
     var benchmarkSamples = [Double]()
+    var flightBenchmarkStarted = false
+    var flightBenchmarkBins = [[Double]]()
+    var benchmarkThermalStart = 0
     var benchmarkMode: String?
     var benchmarkCount = 0
     var benchmarkActive = false
@@ -85,7 +88,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         Task { @MainActor in
             do { try await setup() } catch {
                 NSLog("Impostor lab failed: %@", String(describing: error))
-                if CommandLine.arguments.contains("--forest-snapshots") || CommandLine.arguments.contains("--benchmark-landscape") { exit(1) }
+                if CommandLine.arguments.contains("--forest-snapshots") || CommandLine.arguments.contains("--benchmark-landscape") || CommandLine.arguments.contains("--benchmark-flight") { exit(1) }
                 NSApplication.shared.terminate(nil)
             }
         }
@@ -165,14 +168,16 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 benchmarkBatchSize = size
             }
         }
-        if args.contains("--benchmark-landscape") {
-            guard benchmarkMode == nil, !args.contains("--forest-snapshots") else {
+        if args.contains("--benchmark-landscape") || args.contains("--benchmark-flight") {
+            guard benchmarkMode == nil, !args.contains("--forest-snapshots"),
+                  !(args.contains("--benchmark-landscape") && args.contains("--benchmark-flight")),
+                  !args.contains("--flythrough") else {
                 throw NSError(domain: "Landscape benchmark conflicts with other benchmark or snapshot mode", code: 1)
             }
             if let text = option("--warmup"), let seconds = Double(text), (5...60).contains(seconds) {
                 benchmarkWarmup = seconds
             }
-            if let text = option("--duration"), let seconds = Double(text), (5...60).contains(seconds) {
+            if let text = option("--duration"), let seconds = Double(text), (5...120).contains(seconds) {
                 benchmarkDuration = seconds
             }
         }
@@ -251,7 +256,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         root.addChild(source)
         try updateView()
         if benchmarkMode != nil { try setupBenchmark(source: source, floor: floor) }
-        else if args.contains("--landscape") || args.contains("--benchmark-landscape") {
+        else if args.contains("--landscape") || args.contains("--benchmark-landscape") || args.contains("--benchmark-flight") {
             showLandscape()
             guard forestMode == "landscape" else { throw NSError(domain: "Landscape scene unavailable", code: 1) }
             if let preset = option("--landscape-preset") {
@@ -306,6 +311,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             }
         }
         if args.contains("--benchmark-landscape") { startLandscapeBenchmark(preset: option("--landscape-preset") ?? "default") }
+        if args.contains("--benchmark-flight") { startFlightBenchmark() }
         if let output = option("--forest-snapshots") {
             let mode = option("--snapshot-mode") ?? "gpu"
             guard ["source", "gpu", "occlusion", "detail", "reference", "empty", "landscape"].contains(mode), benchmarkMode == nil else {
@@ -802,6 +808,29 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         }
     }
 
+    func startFlightBenchmark() {
+        startFlight()
+        guard flightStartedAt != nil else { return }
+        benchmarkMode = "flight"
+        benchmarkActive = true
+        benchmarkCount = forestCount
+        benchmarkLayout = "terrain-flight"
+        benchmarkEntities = landscapeParts
+        benchmarkThermalStart = ProcessInfo.processInfo.thermalState.rawValue
+        flightBenchmarkStarted = false
+        flightBenchmarkBins = Array(repeating: [], count: max(1, Int(ceil(benchmarkDuration / 10))))
+        benchmarkWatchdog = Timer.scheduledTimer(withTimeInterval: benchmarkWarmup + benchmarkDuration + 30, repeats: false) { [weak self] _ in
+            guard let self, self.benchmarkActive else { return }
+            self.emitBenchmark(["mode": "flight", "error": "Insufficient SceneEvents.Update callbacks", "samples": self.benchmarkSamples.count])
+            NSApplication.shared.terminate(nil)
+        }
+        updateSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            let timestamp = ProcessInfo.processInfo.systemUptime
+            let delta = event.deltaTime
+            DispatchQueue.main.async { [weak self] in self?.recordFrame(timestamp: timestamp, delta: delta) }
+        }
+    }
+
     func startLandscapeBenchmark(preset: String) {
         benchmarkMode = "landscape"
         benchmarkActive = true
@@ -917,8 +946,25 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         if warmupStart == nil { warmupStart = timestamp }
         guard let start = warmupStart else { return }
         let elapsed = timestamp - start
-        if elapsed >= benchmarkWarmup && delta > 0 { benchmarkSamples.append(delta * 1000) }
-        guard elapsed >= benchmarkWarmup + benchmarkDuration, !benchmarkSamples.isEmpty else { return }
+        let measuredTime = elapsed - benchmarkWarmup
+        if mode == "flight", measuredTime >= 0, !flightBenchmarkStarted {
+            // Every run starts collecting at exactly the same route phase.
+            flightStartedAt = timestamp
+            flightBenchmarkStarted = true
+            try? updateView()
+            print("FLIGHT_MEASUREMENT_BEGIN uptime=\(timestamp)")
+            fflush(stdout)
+        }
+        if measuredTime >= 0 && measuredTime < benchmarkDuration && delta > 0 {
+            let milliseconds = delta * 1000
+            benchmarkSamples.append(milliseconds)
+            if mode == "flight" {
+                let bin = min(Int(measuredTime / 10), flightBenchmarkBins.count - 1)
+                flightBenchmarkBins[bin].append(milliseconds)
+            }
+        }
+        guard measuredTime >= benchmarkDuration, !benchmarkSamples.isEmpty else { return }
+        if mode == "flight" { print("FLIGHT_MEASUREMENT_END uptime=\(timestamp)"); fflush(stdout) }
         updateSubscription?.cancel()
         updateSubscription = nil
         benchmarkTimer?.invalidate()
@@ -927,10 +973,10 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         let sorted = benchmarkSamples.sorted()
         func percentile(_ p: Double) -> Double { sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * p))] }
         // Landscape uses spatial chunks of varying size, not benchmarkBatchSize.
-        let batchDescription: Any = mode == "landscape" ? "spatial-variable" : benchmarkBatchSize
-        let geometry = mode == "landscape" || mode == "gpu"
+        let batchDescription: Any = mode == "landscape" || mode == "flight" ? "spatial-variable" : benchmarkBatchSize
+        let geometry = mode == "landscape" || mode == "flight" || mode == "gpu"
             ? (CommandLine.arguments.contains("--single-billboard") ? "single" : "eight-strips") : mode
-        let result: [String: Any] = ["mode": mode, "geometry": geometry,
+        var result: [String: Any] = ["mode": mode, "geometry": geometry,
             "seed": landscape?.seed ?? 0, "configuredInstances": benchmarkCount, "layout": benchmarkLayout,
             "batchSize": batchDescription, "configuredBatches": benchmarkEntities.count,
             "samples": sorted.count, "warmupSeconds": benchmarkWarmup, "measurementSeconds": elapsed - benchmarkWarmup,
@@ -940,6 +986,19 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             "samplesOver33_33ms": sorted.filter { $0 > 1000.0 / 30.0 }.count,
             "displayScale": window.backingScaleFactor,
             "note": "RealityKit SceneEvents.Update cadence with a small camera pulse; not measured GPU or CPU time; includes display synchronization"]
+        if mode == "flight" {
+            result["note"] = "RealityKit SceneEvents.Update cadence on a 70-second repeated camera route; not GPU or guaranteed presented-frame time"
+            result["thermalStateStart"] = benchmarkThermalStart
+            result["thermalStateEnd"] = ProcessInfo.processInfo.thermalState.rawValue
+            result["phaseBins"] = flightBenchmarkBins.enumerated().map { index, samples -> [String: Any] in
+                let sorted = samples.sorted()
+                let binDuration = min(10.0, benchmarkDuration - Double(index) * 10)
+                return ["phaseStartSeconds": index * 10, "durationSeconds": binDuration,
+                        "samples": sorted.count,
+                        "updatesPerSecond": Double(sorted.count) / binDuration,
+                        "intervalMsP95": sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * 0.95)]]
+            }
+        }
         emitBenchmark(result)
         NSApplication.shared.terminate(nil)
     }

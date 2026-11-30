@@ -54,7 +54,11 @@ use the same atlas, surface shader, placement, and spatial chunks. For an
 instrumented comparison, use `--benchmark-landscape --landscape-preset
 ground` (or `overview`) and add `--single-billboard` for the rectangle. The
 reported SceneEvents.Update intervals include display synchronization and are
-not direct GPU timings or guaranteed presented-frame intervals.
+not direct GPU timings or guaranteed presented-frame intervals. Use
+`--benchmark-flight --warmup 8 --duration 70` to measure one complete moving
+camera route; optional Metal HUD logs can be analyzed with
+`Tools/analyze_flight_hud.py`. See [benchmark notes](docs/benchmarks.md) for
+measurement conditions and limitations.
 
 The **TreeImpostorIOS** target contains a separate touch-controlled iOS 26+
 probe; select three or 400 trees and drag to rotate. A Debug build has been

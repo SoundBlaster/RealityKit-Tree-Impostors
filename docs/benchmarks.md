@@ -110,3 +110,48 @@ and run `--benchmark-landscape --focused-view --landscape-preset ground`
 with and without `--single-billboard`. Set `--landscape-count 200000` for the
 stress case, and use `--warmup 8 --duration 15`. Repeat in alternating order;
 do not minimize the window or run the variants concurrently.
+
+## Moving camera: full-route comparison (30 November 2026)
+
+The same 50k fir landscape was tested with one rectangle and eight strips, on a
+70-second terrain-following route with a phase reset after eight seconds of
+warmup. Four serial runs used ABBA order (strips, single, single, strips), with
+RealityKit statistics and the Metal Performance HUD both enabled. The window
+was 1100×590 points at scale 2, on an Apple M4 Pro with macOS 27.0, Debug.
+Thermal-state raw values were 0 at both ends of every run. Per-10-second
+RealityKit intervals and the exact command-buffer hashes are in the [records](flight-comparison-results.json).
+
+| Order | Geometry | Scene updates/s | Scene interval p95 | HUD FPS | Mean HUD GPU time | Estimated HUD coverage |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | eight strips | 118.6 | 9.48 ms | 119.75 | 5.716 ms | 78.3% |
+| 2 | single | 85.8 | 31.24 ms | 119.75 | 6.170 ms | 37.9% |
+| 3 | single | 119.6 | 9.14 ms | 119.67 | 5.975 ms | 98.3% |
+| 4 | eight strips | 119.4 | 9.52 ms | 119.47 | 5.789 ms | 98.4% |
+
+The slow single run was not reproduced by the next run. Its cause was not
+established. `SceneEvents.Update` cadence is not guaranteed displayed FPS;
+the Metal HUD data describes presented-frame intervals and GPU command-buffer
+time only for logged frames. The HUD log has gaps in the first two runs: the
+low-coverage FPS and GPU figures are **partial samples**, not full-route
+averages, and cannot explain the slow scene updates. In the two near-complete
+HUD samples both variants were display-limited around 120 FPS; strips averaged
+0.186 ms less GPU time. With one near-complete sample per variant, this is an
+observation rather than a reliable speedup claim or an overdraw measurement.
+
+HUD logs were collected with `MTL_HUD_ENABLED=1 MTL_HUD_LOG_ENABLED=1` and
+summarized with `Tools/analyze_flight_hud.py`. To avoid including warmup or
+post-measurement frames, the analyzer discards the first and last HUD batches
+inside the measurement markers. Coverage is estimated as the sum of retained
+present intervals divided by the measured duration. Small disagreements in
+consecutive HUD frame counters are reported instead of silently deduplicated;
+missing frames are not imputed. The complete logs remain on the test machine,
+and their SHA-256 hashes are included in the records. The incomplete attempt
+stopped at the user's request before this series is excluded.
+
+To reproduce, use the external fir fixture documented in [the fir notes](fir-tree-fixture.md),
+set the two HUD environment variables above, and run the app with
+`--benchmark-flight --focused-view --statistics --warmup 8 --duration 70`.
+Add `--single-billboard` for the rectangle. Run serially in ABBA order and keep
+the window visible; the executable prints measurement markers and a
+`BENCHMARK_JSON` object. [Apple's Metal HUD documentation](https://developer.apple.com/documentation/xcode/monitoring-your-metal-apps-graphics-performance)
+describes its logged frame intervals and GPU time.
