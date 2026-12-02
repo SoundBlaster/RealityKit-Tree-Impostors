@@ -146,7 +146,23 @@ inline void growVerticalBounds(texture2d<half> metadata, int2 tile, float weight
 }
 }
 
-inline void positionTree(realitykit::geometry_parameters params, int mode, bool single = false) {
+// Distances are in scene units (100 metres). Jitter each stem's transition
+// within the overlap so a stand never changes representation in one frame.
+inline float stemNoise(float2 worldXZ) {
+    uint2 p = as_type<uint2>(int2(floor(worldXZ * 25.0)));
+    uint h = (p.x * 0x9e3779b9u) ^ (p.y * 0x85ebca6bu);
+    h = (h ^ (h >> 16)) * 0x7feb352du;
+    return float(h >> 8) / 16777216.0;
+}
+inline float nearFirCoverage(float distance, float noise) {
+    float start = mix(3.90, 4.94, noise);
+    return 1.0 - smoothstep(start, start + 0.46, distance);
+}
+inline float lodDither(float2 screen) {
+    return fract(52.9829189 * fract(dot(floor(screen), float2(0.06711056, 0.00583715))));
+}
+
+inline void positionTree(realitykit::geometry_parameters params, int mode, bool single = false, bool karelia = false) {
     using namespace impostor;
     float4 camera = params.uniforms().custom_parameter();
     float scale = abs(camera.w);
@@ -160,7 +176,12 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     // per-instance dimensions around the trunk base after constructing the card.
     float3 instanceScale = max(float3(length(modelToWorld[0].xyz), length(modelToWorld[1].xyz),
                                       length(modelToWorld[2].xyz)), float3(1e-5));
-    float3 vector = camera.w < 0.0 ? camera.xyz / instanceScale :
+    float visibility = karelia && camera.w > 0.0 ? nearFirCoverage(distance(camera.xyz, origin), stemNoise(origin.xz)) : 1.0;
+    if (visibility <= 0.0) {
+        params.geometry().set_world_position_offset(origin - params.geometry().world_position());
+        return;
+    }
+    float3 vector = !karelia && camera.w < 0.0 ? camera.xyz / instanceScale :
         (camera.xyz - origin) / instanceScale - float3(0, centerHeight, 0);
     float3 dir = normalize(vector);
     float3 right = cross(float3(0, 1, 0), dir);
@@ -192,7 +213,7 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     float3 target = origin + (right * x + up * y) * scale * instanceScale;
     params.geometry().set_world_position_offset(target - params.geometry().world_position());
     params.geometry().set_uv0(float2(x, y));
-    params.geometry().set_color(float4(encoded, 0, 1));
+    params.geometry().set_color(float4(encoded, visibility, 1));
 }
 
 [[visible]]
@@ -257,6 +278,62 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
         (dither ? half(noise) : half(params.material_constants().opacity_threshold()));
     if (result.a <= cutoff) discard_fragment();
     params.surface().set_opacity(softAlpha ? result.a : half(1));
+}
+
+[[visible]]
+void kareliaNearFirGeometry(realitykit::geometry_parameters params) { positionTree(params, 2, false, true); }
+
+[[visible]]
+void kareliaNearFirSurface(realitykit::surface_parameters params) {
+    if (lodDither(params.geometry().screen_position().xy) >= params.geometry().color().b) discard_fragment();
+    shadeTree(params, 0, 2);
+}
+
+// One quad, one atlas sample. Instance transforms have translation and axis
+// scale only. Recover the eye vector from the geometry modifier's model-to-view matrix.
+[[visible]]
+void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
+    using namespace impostor;
+    float4x4 mv = params.uniforms().model_to_view();
+    float3x3 rotation(normalize(mv[0].xyz), normalize(mv[1].xyz), normalize(mv[2].xyz));
+    float3 towardEye = transpose(rotation) * (-mv[3].xyz);
+    float4x4 mw = params.uniforms().model_to_world();
+    float3 base = mw[3].xyz;
+    float4 lod = params.uniforms().custom_parameter(); // atlas scale, reach
+    float d = length(towardEye), noise = stemNoise(base.xz);
+    float nearCoverage = nearFirCoverage(d, noise);
+    float farCoverage = 1.0 - smoothstep(lod.y * (0.75 + 0.15 * noise), lod.y, d);
+    if (nearCoverage >= 1.0 || farCoverage <= 0.0) {
+        params.geometry().set_world_position_offset(base - params.geometry().world_position());
+        return;
+    }
+    float3 scale = float3(length(mw[0].xyz), length(mw[1].xyz), length(mw[2].xyz));
+    float3 dir = normalize(towardEye / scale);
+    float2 encoded = encode(dir);
+    int2 tile = selectNearest(encoded).a;
+    auto metadata = params.textures().custom();
+    float2 uv = params.geometry().uv0();
+    float2 offset = uv - root(metadata, tile);
+    offset.y *= viewCos(encoded) / max(frameCos(metadata, tile), 0.05);
+    float3 right = horizontalRight(dir);
+    float3 world = base + (right * offset.x + cross(dir, right) * offset.y) * scale * lod.x;
+    params.geometry().set_world_position_offset(world - params.geometry().world_position());
+    float2 atlasUV = (float2(tile) + uv) / float(grid);
+    params.geometry().set_uv0(float2(atlasUV.x, 1.0 - atlasUV.y));
+    params.geometry().set_color(float4(nearCoverage, farCoverage, 0, 1));
+}
+
+[[visible]]
+void kareliaDistantFirSurface(realitykit::surface_parameters params) {
+    float noise = lodDither(params.geometry().screen_position().xy);
+    float2 coverage = params.geometry().color().rg;
+    if (noise < coverage.x || noise >= coverage.y) discard_fragment();
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear,
+                             lod_clamp(0.0f, 5.0f));
+    half4 pixel = params.textures().base_color().sample(linear, params.geometry().uv0());
+    if (pixel.a < 0.24h) discard_fragment();
+    params.surface().set_emissive_color(pixel.rgb);
+    params.surface().set_opacity(1);
 }
 
 [[visible]]

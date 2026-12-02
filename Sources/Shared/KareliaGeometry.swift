@@ -289,10 +289,12 @@ struct KareliaForestPlan: Equatable {
     static let maxSamples = 120_000
     private let center: SIMD2<Float>
     private let localRadius: Float?
+    let localLOD: Bool
     let spacingMeters: Float
     let minX: Int, maxX: Int, minZ: Int, maxZ: Int
 
-    init(extentMeters: Float, centerEast: Float, centerSouth: Float, distance: Float) {
+    init(extentMeters: Float, centerEast: Float, centerSouth: Float, distance: Float, localLOD: Bool = false) {
+        self.localLOD = localLOD
         let halfExtent = extentMeters / 2
         let radius = min(extentMeters, max(600, distance * 200))
         localRadius = radius < halfExtent ? radius : nil
@@ -315,8 +317,40 @@ struct KareliaForestPlan: Equatable {
         minX = x.0; maxX = x.1; minZ = z.0; maxZ = z.1
     }
 
+    /// Rotation leaves the resident set unchanged. Even at a page corner the eye has
+    /// more than 100 m of prefetched trees beyond the last visible near billboard.
+    static func aroundEye(extent: Float, eye: SIMD3<Float>, distance: Float) -> Self {
+        let step: Float = distance <= 80 ? 96 : max(120, distance * 32)
+        let center = (SIMD2(eye.x, eye.z) / step).rounded(.toNearestOrAwayFromZero) * step
+        return Self(extentMeters: extent, centerEast: center.x, centerSouth: center.y,
+                    distance: distance <= 80 ? 3.4 : exp2(ceil(log2(distance) * 2) / 2),
+                    localLOD: distance <= 80)
+    }
+
+    func distantTiles(extent: Float) -> Set<KareliaForestTile> {
+        guard localLOD else { return [] }
+        var result = Set<KareliaForestTile>()
+        let side = Float(KareliaForestTile.side)
+        for level in KareliaForestTile.Level.allCases {
+            let reach = level.reach + 256 // streaming margin outside the shader fade
+            let lo = floor(max(center - reach, SIMD2(repeating: -extent / 2)) / side)
+            let hi = ceil(min(center + reach, SIMD2(repeating: extent / 2)) / side)
+            guard lo.x < hi.x, lo.y < hi.y else { continue }
+            for z in Int(lo.y)..<Int(hi.y) {
+                for x in Int(lo.x)..<Int(hi.x) {
+                    let corner = SIMD2(Float(x), Float(z)) * side
+                    let nearest = simd_clamp(center, corner, corner + side)
+                    if simd_distance(center, nearest) <= reach {
+                        result.insert(KareliaForestTile(x: x, z: z, level: level))
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     func canDisplay(whileLoading next: Self) -> Bool {
-        guard spacingMeters == next.spacingMeters else { return false }
+        guard localLOD == next.localLOD, spacingMeters == next.spacingMeters else { return false }
         return self == next || (min(maxX, next.maxX) - max(minX, next.minX) > (maxX - minX) / 2
             && min(maxZ, next.maxZ) - max(minZ, next.minZ) > (maxZ - minZ) / 2)
     }
@@ -335,7 +369,7 @@ struct KareliaForestPlan: Equatable {
             for x in minX...maxX {
                 let east = (Float(x) + 0.1 + 0.8 * scatterRandom(x, z, 1)) * spacingMeters
                 let south = (Float(z) + 0.1 + 0.8 * scatterRandom(x, z, 2)) * spacingMeters
-                if let radius = localRadius {
+                if !localLOD, let radius = localRadius {
                     let normalized = simd_distance(SIMD2(east, south), center) / radius
                     guard normalized < 1 else { continue }
                     if normalized > 0.65 {
@@ -344,16 +378,60 @@ struct KareliaForestPlan: Equatable {
                         guard scatterRandom(x, z, 9) < retention else { continue }
                     }
                 }
-                guard cover.supportsTree(east: east, south: south, threshold: scatterRandom(x, z, 3)),
-                      scatterRandom(x, z, 4) < (density?.probability(east: east, south: south) ?? 1)
-                else { continue }
-                let edge = cover.fringe(east: east, south: south, category: 2)
-                let size = scatterRandom(x, z, 5)
-                let young = edge > 0 && scatterRandom(x, z, 6) < edge * thicket(east, south)
-                if !young && scatterRandom(x, z, 7) < edge * 0.72 { continue }
-                let height = young ? 0.17 + 0.31 * size : 0.67 + 0.64 * size
-                let width = height * (0.79 + 0.45 * scatterRandom(x, z, 8))
-                result.append(Tree(position: [east, south], heightScale: height, widthScale: width))
+                if let tree = Self.sample(x: x, z: z, position: [east, south], cover: cover, density: density) {
+                    result.append(tree)
+                }
+            }
+        }
+        return result
+    }
+
+    fileprivate static func sample(x: Int, z: Int, position: SIMD2<Float>, cover: KareliaLandcover,
+                                   density: KareliaCanopyDensity?) -> Tree? {
+        let east = position.x, south = position.y
+        guard cover.supportsTree(east: east, south: south, threshold: scatterRandom(x, z, 3)),
+              scatterRandom(x, z, 4) < (density?.probability(east: east, south: south) ?? 1)
+        else { return nil }
+        let edge = cover.fringe(east: east, south: south, category: 2)
+        let size = scatterRandom(x, z, 5)
+        let young = edge > 0 && scatterRandom(x, z, 6) < edge * thicket(east, south)
+        if !young && scatterRandom(x, z, 7) < edge * 0.72 { return nil }
+        let height = young ? 0.17 + 0.31 * size : 0.67 + 0.64 * size
+        let width = height * (0.79 + 0.45 * scatterRandom(x, z, 8))
+        return Tree(position: position, heightScale: height, widthScale: width)
+    }
+
+}
+
+/// Each 16 m cell selects one of the detailed 4 m sites. Every 48 m cell
+/// retains one of those sites out to the horizon. Signed tile origins align both grids.
+struct KareliaForestTile: Hashable {
+    static let side = 960
+    enum Level: CaseIterable {
+        case middle, horizon
+        var reach: Float { self == .middle ? 1800 : 6000 }
+    }
+    let x: Int, z: Int
+    let level: Level
+
+    func trees(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [KareliaForestPlan.Tree] {
+        var result = [KareliaForestPlan.Tree]()
+        let blocks = Self.side / 48
+        for bz in (z * blocks)..<((z + 1) * blocks) {
+            for bx in (x * blocks)..<((x + 1) * blocks) {
+                let survivor = Int(scatterRandom(bx, bz, 51) * 9)
+                let children = level == .horizon ? survivor...survivor : 0...8
+                for child in children {
+                    if level == .middle && child == survivor { continue }
+                    let mx = bx * 3 + child % 3, mz = bz * 3 + child / 3
+                    let site = Int(scatterRandom(mx, mz, 52) * 16)
+                    let ix = mx * 4 + site % 4, iz = mz * 4 + site / 4
+                    let point = SIMD2((Float(ix) + 0.1 + 0.8 * scatterRandom(ix, iz, 1)) * 4,
+                                      (Float(iz) + 0.1 + 0.8 * scatterRandom(ix, iz, 2)) * 4)
+                    if let tree = KareliaForestPlan.sample(x: ix, z: iz, position: point, cover: cover, density: density) {
+                        result.append(tree)
+                    }
+                }
             }
         }
         return result

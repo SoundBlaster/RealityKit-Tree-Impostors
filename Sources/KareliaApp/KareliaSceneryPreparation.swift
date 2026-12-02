@@ -14,9 +14,8 @@ struct KareliaTreeBatch {
     let trees: [KareliaForestPlan.Tree]
     let transforms: [simd_float4x4]
 
-    init(plan: KareliaForestPlan, cover: KareliaLandcover, density: KareliaCanopyDensity?, field: KareliaHeightField) {
-        trees = plan.trees(in: cover, density: density)
-        transforms = trees.map { tree in
+    static func matrices(_ trees: [KareliaForestPlan.Tree], field: KareliaHeightField) -> [simd_float4x4] {
+        trees.map { tree in
             let point = tree.position
             var matrix = matrix_identity_float4x4
             matrix.columns.0.x = tree.widthScale
@@ -25,6 +24,11 @@ struct KareliaTreeBatch {
             matrix.columns.3 = [point.x / 100, field.elevation(east: point.x, south: point.y) / 100, point.y / 100, 1]
             return matrix
         }
+    }
+
+    init(plan: KareliaForestPlan, cover: KareliaLandcover, density: KareliaCanopyDensity?, field: KareliaHeightField) {
+        trees = plan.trees(in: cover, density: density)
+        transforms = Self.matrices(trees, field: field)
     }
 }
 

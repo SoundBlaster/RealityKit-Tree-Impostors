@@ -16,6 +16,21 @@ private extension KareliaForestPlan {
         precondition(FlightKey.axes(for: [.w, .up, .left]) == [-1, 0, 1])
         precondition(FlightKey.axes(for: [.s, .up, .left, .d]) == .zero)
         precondition(FlightKey.axes(for: []) == .zero)
+        var drag = KareliaLookInput()
+        let displayStep = 1.0 / 120
+        var displacement = SIMD2<Float>.zero, movingFrames = 0
+        for frame in 0..<120 {
+            if frame.isMultiple(of: 2) { drag.add([4, -2], at: Double(frame) * displayStep) }
+            let step = drag.take(frameDuration: displayStep)
+            displacement += step
+            if step != .zero { movingFrames += 1 }
+        }
+        precondition(simd_distance(displacement, [240, -120]) < 0.001 && movingFrames == 120)
+        precondition(drag.take(frameDuration: displayStep) == .zero)
+        for i in 0..<100 { drag.add([1, -0.5], at: 2 + Double(i) * 0.00008) }
+        precondition(drag.take(frameDuration: displayStep) == [100, -50])
+        drag.add([12, 0], at: 3)
+        precondition(drag.take(frameDuration: 1.0 / 30) == [12, 0])
         let origin = SIMD3<Float>(10, 80, 30)
         let aim = SIMD3<Float>(1, -1, 0)
         var camera = KareliaFlightCamera(eye: origin, direction: aim)
@@ -131,6 +146,24 @@ private extension KareliaForestPlan {
         let inner = distances.filter { $0 < 300 }.count
         let outer = distances.filter { $0 > 520 }.count
         precondition(inner > 16_000 && outer > 20 && outer < inner / 4, "Keep a dense core and taper the rim")
+        // Flight pages depend only on the eye. A resident tile keeps the same tree identities at each LOD.
+        let resident = KareliaForestPlan.aroundEye(extent: 100_000, eye: [0, 60, 0], distance: 1)
+        let nudged = KareliaForestPlan.aroundEye(extent: 100_000, eye: [1, 60, 0], distance: 1.05)
+        precondition(resident == nudged && resident.localLOD)
+        let tiles = resident.distantTiles(extent: 100_000)
+        precondition(tiles.contains { $0.level == .horizon && $0.x >= 5 })
+        precondition(!overview.localLOD && overview.distantTiles(extent: 100_000).isEmpty)
+        let nearTrees = Set(resident.trees(in: fullCover).map(\.position))
+        let medium = KareliaForestTile(x: 0, z: 0, level: .middle).trees(in: fullCover)
+        let distant = KareliaForestTile(x: 0, z: 0, level: .horizon).trees(in: fullCover)
+        precondition(!medium.isEmpty && !distant.isEmpty)
+        precondition(Set(medium.map(\.position)).isDisjoint(with: distant.map(\.position)))
+        let overlap = (medium + distant).filter { simd_length($0.position) < 550 }
+        precondition(overlap.count > 100 && overlap.allSatisfy { nearTrees.contains($0.position) })
+        let farTile = KareliaForestTile(x: -5, z: -1, level: .horizon)
+        precondition(!farTile.trees(in: forest).isEmpty && farTile.trees(in: forest) == farTile.trees(in: forest))
+        let waterTile = KareliaForestTile(x: 3, z: 3, level: .horizon)
+        precondition(waterTile.trees(in: forest).isEmpty)
         let boundary = KareliaForestPlan(extentMeters: 100_000, centerEast: 49_900, centerSouth: -49_900, distance: 0.25)
         precondition(boundary.positions(in: forest).allSatisfy { abs($0.x) < 50_000 && abs($0.y) < 50_000 })
         // Soften a 50 m raster edge without adding trees to water or loss cells.

@@ -14,7 +14,11 @@ view direction, including pitch. **S / ↓** flies back along the same axis.
 camera vertically. Hold **Shift** for 4× speed. Travel speed scales with height
 above ground and the camera stays at least 1.7 m above the active terrain mesh.
 
-Keyboard movement follows the RealityKit frame callback. During movement and
+Keyboard movement and drag input follow the RealityKit frame callback. A drag
+can span multiple display updates when pointer events arrive more slowly. The
+camera consumes the exact reported displacement over at most one input
+interval (capped at 1/45 s), subject to the display cadence. Turning in place reuses resident
+tree tiles and the existing camera-position uniforms. During movement and
 mouse or touch look, the summer lake holds the nearest baked wave frame for
 each active band. Reflections still respond to the viewing angle. The wave
 clock resumes after 0.2 s at rest. A background worker prepares tree instances,
@@ -149,22 +153,22 @@ The `KareliaMac` and `KareliaIOS` Xcode schemes use the same bundled dataset.
 The regional terrain mesh uses the stored 200 m DEM sampling grid. The shoreline
 pilot below replaces part of that mesh at close range. Procedural trees, rocks,
 ground details, shadows and the camera sample the active triangular surface.
-The renderer samples eligible forest cover across
-the camera's region, including the complete dataset at overview scale, rather
-than restricting trees to one fixed kilometre. It caps each sampling plan at
-120,000 candidate positions and increases spacing as the view expands. At wide
-scales, the satellite texture represents the forest between sampled trees; this
-is not a complete inventory or a measurement of forest density. Sampling is
-anchored to the world grid, but a scale change can replace the sample set.
-In a local view the full sampling density extends to 65% of the window radius.
-The remaining annulus thins smoothly towards the satellite backdrop. At ground
-level these distances are 390 m and 600 m. Within the window, mature trees
-and saplings share a per-tree threshold based on interpolated forest coverage
-and a world-anchored patch pattern. This gives stepped 50 m class edges an
-uneven margin.
-Trees remain excluded from non-forest classes, including water and possible
-forest-loss cells. This visual approximation does not change the raster, area
-legend, satellite imagery, or the accuracy of the source boundaries.
+At local flight scales the high-detail fir uses eight fitted strips and blends
+three views from the atlas. Across 390–540 m, a stable per-tree threshold and
+a screen-space dither gradually thin the stand. One site per 16 m cell can
+continue as a single quad with one atlas sample, and one of those sites per
+48 m cell can continue beyond the middle range. The middle band fades out by
+1.8 km and the outer band by 6 km of eye-to-tree distance. Both levels reuse
+the original tree's coordinates, elevation, height and width. **Дальний лес**
+switches the two extended bands on or off for a same-camera comparison.
+
+The renderer streams 960 m tiles with a 256 m preload margin and retains
+overlapping buffers during movement. Tile residency is anchored to the eye,
+so a turn in place leaves it unchanged. The regional overview independently
+samples up to 120,000 candidate sites across the map. The satellite image
+supplies the backdrop. All levels use the same forest mask and historical
+canopy-density proxy. Tree positions are illustrative. The map legend and area
+statistics use the original raster.
 
 Along a mapped forest/clearing boundary, a fixed pattern of thickets and
 gaps spans up to 24 m on either side. The forest side contains groups of

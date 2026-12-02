@@ -36,6 +36,35 @@ struct KareliaFlightCamera {
     }
 }
 
+/// Consume every point of actual drag, even when the display and input have different cadences.
+struct KareliaLookInput {
+    private var pending = SIMD2<Float>.zero
+    private var lastEvent: TimeInterval?
+    private var remainingTime: TimeInterval = 0
+
+    mutating func add(_ delta: SIMD2<Float>, at time: TimeInterval) {
+        let interval = lastEvent.map { time - $0 } ?? 0
+        let sameDrag = interval > 0 && interval < 0.08
+        // A fast mouse drains on the next frame. Share slower samples over their
+        // observed interval, with a bounded tail after the last real event.
+        remainingTime = sameDrag ? min(interval, 1.0 / 45) : 1.0 / 60
+        pending += delta
+        lastEvent = time
+    }
+
+    mutating func take(frameDuration: TimeInterval) -> SIMD2<Float> {
+        guard pending != .zero && frameDuration > 0 else { return .zero }
+        if frameDuration + 0.000_001 >= remainingTime {
+            defer { pending = .zero; remainingTime = 0 }
+            return pending
+        }
+        let delta = pending * Float(frameDuration / remainingTime)
+        remainingTime -= frameDuration
+        pending -= delta
+        return delta
+    }
+}
+
 enum FlightKey: Hashable {
     case w, a, s, d, up, left, down, right, q, e
 
