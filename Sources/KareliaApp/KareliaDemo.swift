@@ -196,6 +196,8 @@ private final class KareliaController: ObservableObject {
                                                    options: .init(semantic: .color))
             var material = try CustomMaterial(surfaceShader: rockShader, lightingModel: .unlit)
             material.baseColor = .init(tint: .white, texture: .init(diffuse))
+            // Exposed slabs are darker with a higher wet band than loose stones.
+            material.custom.value = prototype == .slab ? [0.48, 0.60, 0, 0] : [1, 0.23, 0, 0]
             shoreModels[prototype] = ModelComponent(mesh: model.mesh, materials: [material])
         }
         terrainMaterials = try ["recent-display", "satellite-display", "candidate-overlay", "cover-map"].enumerated().map { index, name -> any RealityKit.Material in

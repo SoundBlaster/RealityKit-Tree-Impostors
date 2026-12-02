@@ -396,8 +396,9 @@ void kareliaRockSurface(realitykit::surface_parameters params) {
     float3 n = normalize(params.geometry().normal());
     float diffuse = saturate(dot(n, float3(-0.56, 0.808, 0.187)));
     // The lower part of each scan meets the water or damp ground.
-    half dry = half(smoothstep(0.30, 0.64, params.geometry().model_position().y));
-    params.surface().set_emissive_color(stone * half(0.55 + 0.85 * diffuse) * mix(0.60h, 1.0h, dry));
+    float2 finish = params.uniforms().custom_parameter().xy;
+    half dry = half(smoothstep(finish.y, finish.y + 0.32, params.geometry().model_position().y));
+    params.surface().set_emissive_color(stone * half(finish.x * (0.55 + 0.85 * diffuse)) * mix(0.55h, 1.0h, dry));
 }
 
 [[visible]]

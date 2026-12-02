@@ -454,7 +454,7 @@ extension KareliaDetailPlan {
                         let height = prototype == .slab ? 0.85 + 1.4 * sample(4) : 1.3 + 1.6 * sample(4)
                         size = [span, height, span * (0.42 + 0.27 * sample(5))]
                         probability = 0.06 + 0.65 * patch
-                        burial = 0.32
+                        burial = prototype == .slab ? 0.60 : 0.32
                     case .boulder:
                         width = 6
                         prototype = .boulder
@@ -473,7 +473,15 @@ extension KareliaDetailPlan {
                     guard abs(shore.distance - 0.8) < width, sample(2) < probability else { continue }
                     let spread: Float = kind == .shelf ? 0.54 : .pi
                     let yaw = shore.yaw + (2 * sample(6) - 1) * spread + (sample(7) < 0.5 ? 0 : .pi)
-                    rocks.append(.init(kind: kind, prototype: prototype, position: p, size: size, yaw: yaw,
+                    var center = p
+                    if prototype == .slab {
+                        // Project wide slabs onto the contour; either end can emerge on the beach.
+                        let towardWater = SIMD2(sin(shore.yaw), cos(shore.yaw))
+                        center += towardWater * (shore.distance - (sample(9) * 2 - 1))
+                        guard let contact = cover.rockyBank(east: center.x, south: center.y),
+                              abs(contact.distance) <= 2 else { continue }
+                    }
+                    rocks.append(.init(kind: kind, prototype: prototype, position: center, size: size, yaw: yaw,
                                        burial: burial + 0.20 * max(0, -shore.distance / width)))
                 }
             }

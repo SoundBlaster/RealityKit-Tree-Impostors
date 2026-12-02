@@ -133,6 +133,9 @@ private extension KareliaForestPlan {
         precondition(Set(rocks.map(\.prototype)) == Set(KareliaDetailPlan.ShoreRock.Prototype.allCases))
         precondition(rocks.filter { $0.prototype == .slab }.allSatisfy { $0.size.y < 0.3 * $0.size.x })
         precondition(rocks.allSatisfy { (-7...10).contains($0.position.x) })
+        let slabs = rocks.filter { $0.prototype == .slab }
+        precondition(slabs.allSatisfy { (-2...2).contains($0.position.x) && $0.burial >= 0.55 },
+                     "Broad exposed bedrock must intersect the waterline")
         precondition(rocks.contains { $0.position.x < 0 } && rocks.contains { $0.position.x > 0 })
         let shiftedBank = KareliaDetailPlan(extentMeters: 400, centerEast: 24, centerSouth: 0, distance: 1)
         precondition(shiftedBank.shoreRocks(in: lake) == rocks)
