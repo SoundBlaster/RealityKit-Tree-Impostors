@@ -36,6 +36,56 @@ struct KareliaFlightCamera {
     }
 }
 
+/// A close oblique view of a terrain point, ending in the same freely movable camera.
+struct KareliaPointFlight {
+    let duration: TimeInterval
+    private let start: KareliaFlightCamera
+    private let target: SIMD3<Float>
+    private let arrival: SIMD3<Float>
+    private let startRange: Float, endRange: Float
+
+    init?(from start: KareliaFlightCamera, to target: SIMD3<Float>, terrain: KareliaHeightField) {
+        let offset = start.eye - target, range = simd_length(offset)
+        guard range.isFinite && range > 1 else { return nil }
+        let horizontal = SIMD2(offset.x, offset.z)
+        let fallback = -SIMD2(start.forward.x, start.forward.z)
+        let bearing = simd_normalize(simd_length(horizontal) > 0.01 ? horizontal : fallback)
+        let pitch = simd_clamp(atan2(offset.y, simd_length(horizontal)), .pi / 6, .pi / 2.5)
+        let standoff = min(60, range * 0.35)
+        var end = target + SIMD3(bearing.x * cos(pitch), sin(pitch), bearing.y * cos(pitch)) * standoff
+        let edge = terrain.extentMeters / 2
+        end.x = simd_clamp(end.x, -edge, edge)
+        end.z = simd_clamp(end.z, -edge, edge)
+        end.y = max(end.y, terrain.elevation(east: end.x, south: end.z) + 1.7)
+        self.start = start
+        self.target = target
+        arrival = end
+        startRange = range
+        endRange = simd_distance(end, target)
+        duration = min(2, 0.20 + 0.25 * log1p(Double(simd_distance(start.eye, end)) / 35))
+    }
+
+    func pose(at elapsed: TimeInterval, terrain: KareliaHeightField) -> KareliaFlightCamera {
+        guard elapsed > 0 else { return start }
+        let time = Float(min(1, elapsed / duration))
+        let eased = time * time * (3 - 2 * time)
+        var eye = arrival
+        if time < 1 {
+            // Logarithmic zoom preserves visible motion near the destination even
+            // on a descent spanning the whole map.
+            let range = startRange * pow(endRange / startRange, eased)
+            let bearing = simd_mix((start.eye - target) / startRange, (arrival - target) / endRange,
+                                   SIMD3(repeating: eased))
+            eye = target + simd_normalize(bearing) * range
+        }
+        eye.y = max(eye.y, terrain.elevation(east: eye.x, south: eye.z) + 1.7)
+        let focus = min(1, time * 2)
+        let turn = focus * focus * (3 - 2 * focus)
+        let aim = simd_mix(start.forward, simd_normalize(target - eye), SIMD3(repeating: turn))
+        return KareliaFlightCamera(eye: eye, direction: aim)
+    }
+}
+
 /// Consume every point of actual drag, even when the display and input have different cadences.
 struct KareliaLookInput {
     private var pending = SIMD2<Float>.zero

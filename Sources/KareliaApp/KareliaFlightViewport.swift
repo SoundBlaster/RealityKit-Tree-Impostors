@@ -81,6 +81,7 @@ struct KareliaRealityView: NSViewRepresentable {
     let view: ARView
     let keyboard: KareliaFlightInput
     let look: (CGSize) -> Void
+    let travel: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeNSView(context: Context) -> ARView { context.coordinator.install(); return view }
@@ -90,11 +91,23 @@ struct KareliaRealityView: NSViewRepresentable {
     @MainActor final class Coordinator: NSObject {
         let viewport: KareliaRealityView
         private var monitor: Any?
+        private lazy var doubleClick: NSClickGestureRecognizer = {
+            let click = NSClickGestureRecognizer(target: self, action: #selector(travel(_:)))
+            click.numberOfClicksRequired = 2
+            return click
+        }()
+
+        @objc private func travel(_ click: NSClickGestureRecognizer) {
+            guard click.state == .ended else { return }
+            viewport.travel(click.location(in: viewport.view))
+        }
+
         private lazy var drag = NSPanGestureRecognizer(target: self, action: #selector(pan(_:)))
 
         init(_ viewport: KareliaRealityView) { self.viewport = viewport }
 
         func install() {
+            viewport.view.addGestureRecognizer(doubleClick)
             viewport.view.addGestureRecognizer(drag)
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
                 guard let self else { return event }
@@ -107,6 +120,7 @@ struct KareliaRealityView: NSViewRepresentable {
         func remove() {
             viewport.keyboard.stop()
             if let monitor { NSEvent.removeMonitor(monitor) }
+            viewport.view.removeGestureRecognizer(doubleClick)
             viewport.view.removeGestureRecognizer(drag)
             NotificationCenter.default.removeObserver(self)
         }
@@ -187,22 +201,37 @@ struct KareliaRealityView: UIViewRepresentable {
     let view: ARView
     let keyboard: KareliaFlightInput
     let look: (CGSize) -> Void
+    let travel: (CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> ARView {
         (view as? KareliaKeyboardView)?.flightInput = keyboard
+        view.addGestureRecognizer(context.coordinator.doubleTap)
         view.addGestureRecognizer(context.coordinator.drag)
         return view
     }
     func updateUIView(_ view: ARView, context: Context) {}
     static func dismantleUIView(_ view: ARView, coordinator: Coordinator) {
         coordinator.viewport.keyboard.stop()
+        view.removeGestureRecognizer(coordinator.doubleTap)
         view.removeGestureRecognizer(coordinator.drag)
         (view as? KareliaKeyboardView)?.flightInput = nil
     }
 
     @MainActor final class Coordinator: NSObject {
         let viewport: KareliaRealityView
+        lazy var doubleTap: UITapGestureRecognizer = {
+            let tap = UITapGestureRecognizer(target: self, action: #selector(travel(_:)))
+            tap.numberOfTapsRequired = 2
+            return tap
+        }()
+
+        @objc private func travel(_ tap: UITapGestureRecognizer) {
+            guard tap.state == .ended else { return }
+            viewport.view.becomeFirstResponder()
+            viewport.travel(tap.location(in: viewport.view))
+        }
+
         lazy var drag = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
 
         init(_ viewport: KareliaRealityView) { self.viewport = viewport }

@@ -28,6 +28,67 @@ struct KareliaHeightField {
                            z: (south + extentMeters / 2) / step)
     }
 
+    /// First visible ground hit in metres. Height along the ray is linear between
+    /// grid edges, including the b–c diagonal of each rendered triangle.
+    func firstHit(origin: SIMD3<Float>, direction: SIMD3<Float>, maxDistance: Float) -> SIMD3<Float>? {
+        let eye = SIMD3<Double>(origin), vector = SIMD3<Double>(direction)
+        let length = simd_length(vector)
+        guard eye.x.isFinite, eye.y.isFinite, eye.z.isFinite, length.isFinite, length > 0,
+              maxDistance.isFinite, maxDistance > 0 else { return nil }
+        let ray = vector / length
+        func clip(to corner: SIMD2<Double>, span: Double) -> ClosedRange<Double>? {
+            var enter = 0.0, leave = Double(maxDistance)
+            for (start, velocity, low) in [(eye.x, ray.x, corner.x), (eye.z, ray.z, corner.y)] {
+                if velocity == 0 {
+                    if start < low || start > low + span { return nil }
+                } else {
+                    let a = (low - start) / velocity, b = (low + span - start) / velocity
+                    enter = max(enter, min(a, b))
+                    leave = min(leave, max(a, b))
+                }
+            }
+            return enter <= leave ? enter...leave : nil
+        }
+
+        let extent = Double(extentMeters), corner = SIMD2(repeating: -extent / 2)
+        guard let interval = clip(to: corner, span: extent) else { return nil }
+        var stops = [interval.lowerBound, interval.upperBound]
+        func addEdges(_ corner: SIMD2<Double>, _ step: Double, _ interval: ClosedRange<Double>) {
+            let x = eye.x - corner.x, z = eye.z - corner.y
+            for (start, velocity) in [(x, ray.x), (z, ray.z), (x + z, ray.x + ray.z)] where velocity != 0 {
+                let a = (start + velocity * interval.lowerBound) / step
+                let b = (start + velocity * interval.upperBound) / step
+                let first = Int(floor(min(a, b))) + 1, last = Int(ceil(max(a, b))) - 1
+                if first <= last {
+                    for edge in first...last { stops.append((Double(edge) * step - start) / velocity) }
+                }
+            }
+        }
+        addEdges(corner, extent / Double(side - 1), interval)
+        if let inset, let local = clip(to: SIMD2<Double>(inset.origin), span: Double(inset.span)) {
+            stops.append(contentsOf: [local.lowerBound, local.upperBound])
+            addEdges(SIMD2<Double>(inset.origin), Double(inset.step), local)
+        }
+        stops.sort()
+        func surface(_ t: Double) -> SIMD3<Float> {
+            let point = eye + ray * t
+            let x = Float(point.x), z = Float(point.z)
+            return [x, elevation(east: x, south: z), z]
+        }
+        var lastT = interval.lowerBound, lastGap = 0.0
+        for t in stops {
+            let ground = surface(t)
+            let gap = (eye.y + ray.y * t) - Double(ground.y)
+            if abs(gap) < 0.001 { return ground }
+            if gap < 0 && lastGap > 0 {
+                return surface(lastT + (t - lastT) * lastGap / (lastGap - gap))
+            }
+            lastT = t
+            lastGap = gap
+        }
+        return nil
+    }
+
     static func sample(_ heights: [Float], side: Int, x: Float, z: Float) -> Float {
         let x = min(max(x, 0), Float(side - 1)), z = min(max(z, 0), Float(side - 1))
         let ix = min(Int(x), side - 2), iz = min(Int(z), side - 2)

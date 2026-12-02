@@ -57,8 +57,54 @@ private extension KareliaForestPlan {
         print("Free camera: pitched forward/reverse, strafe, yaw, diagonal speed, time step and terrain clearance passed")
     }
 
+    static func checkPointTravel() throws {
+        let flat = try KareliaHeightField(extentMeters: 1000, side: 3, heights: [Float](repeating: 10, count: 9))
+        func hit(_ field: KareliaHeightField, _ eye: SIMD3<Float>, _ ray: SIMD3<Float>) -> SIMD3<Float>? {
+            field.firstHit(origin: eye, direction: ray, maxDistance: 500_000)
+        }
+        precondition(hit(flat, [25, 280, -70], [0, -1, 0]) == [25, 10, -70])
+        let oblique = hit(flat, [-700, 120, 0], [4, -1, 0])!
+        precondition(simd_distance(oblique, [-260, 10, 0]) < 0.01)
+        precondition(hit(flat, [510, 100, 0], [0, -1, 0]) == nil)
+        precondition(hit(flat, [0, 100, 0], [0, 1, 0]) == nil)
+        precondition(flat.firstHit(origin: [0, 100, 0], direction: [0, -1, 0], maxDistance: 20) == nil)
+        // A grazing ray can meet a ridge twice despite both map edges being below the ray.
+        var ridged = flat
+        ridged.inset = try KareliaHeightInset(base: flat, column: 1, row: 0, cells: 1, step: 250,
+            heights: [10,10,10, 10,110,10, 10,10,10])
+        precondition(simd_distance(hit(ridged, [-500, 60, -250], [1, 0, 0])!, [125, 60, -250]) < 0.01)
+        let slope = try KareliaHeightField(extentMeters: 100, side: 2, heights: [10, 20, 30, 80])
+        for point in [SIMD2<Float>(-10, -9), [28, 14], [-49, 48], [50, 50]] {
+            let ground = slope.elevation(east: point.x, south: point.y)
+            let target = SIMD3(point.x, ground, point.y)
+            let delta = SIMD3<Float>(33, 200, -19)
+            precondition(simd_distance(hit(slope, target + delta, -delta)!, target) < 0.01)
+        }
+
+        let target = SIMD3<Float>(32, 10, -19)
+        var previous: TimeInterval = 0
+        for range: Float in [20, 200, 2_000, 200_000] {
+            let start = KareliaFlightCamera(eye: target + [0, range, range], direction: [0.2, -0.7, -1])
+            let route = KareliaPointFlight(from: start, to: target, terrain: flat)!
+            precondition(route.duration > previous && route.duration <= 2)
+            let first = route.pose(at: 0, terrain: flat)
+            precondition(first.eye == start.eye && simd_distance(first.forward, start.forward) < 0.00001)
+            let mid = route.pose(at: route.duration / 2, terrain: flat)
+            let last = route.pose(at: route.duration, terrain: flat)
+            precondition(simd_distance(last.eye, target) < simd_distance(mid.eye, target))
+            precondition(simd_distance(mid.eye, target) < simd_distance(start.eye, target))
+            precondition(last.eye == route.pose(at: 5, terrain: flat).eye)
+            precondition(simd_distance(simd_normalize(target - last.eye), last.forward) < 0.0001)
+            precondition(last.eye.y >= 11.7 && simd_distance(last.eye, target) <= 61)
+            previous = route.duration
+        }
+        precondition(previous == 2)
+        print("Point travel: terrain hits, misses, first ridge, inset, zoom distances, centering and the 2 s cap passed")
+    }
+
     static func main() throws {
         checkFreeCamera()
+        try checkPointTravel()
         var waves = KareliaWaveClock()
         waves.advance(by: 2)
         waves.setMoving(true)

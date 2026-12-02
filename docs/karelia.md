@@ -14,6 +14,12 @@ view direction, including pitch. **S / ↓** flies back along the same axis.
 camera vertically. Hold **Shift** for 4× speed. Travel speed scales with height
 above ground and the camera stays at least 1.7 m above the active terrain mesh.
 
+Double-click a point on the map (double-tap on iOS) to fly towards it.
+The camera centers the selected ground or lake surface and approaches within
+60 m, closer for short hops. Duration grows with travel distance up to 2 s.
+Select another point to redirect the flight, or take over with drag or flight
+controls. A double-click on the sky keeps the current camera and route.
+
 Keyboard movement and drag input follow the RealityKit frame callback. A drag
 can span multiple display updates when pointer events arrive more slowly. The
 camera consumes the exact reported displacement over at most one input
