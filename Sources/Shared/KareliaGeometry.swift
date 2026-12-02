@@ -65,3 +65,56 @@ struct KareliaLandcover {
         return counts.map { Double($0) * 100 / Double(pixels.count) }
     }
 }
+
+/// Bounded, world-anchored sampling of forest cover at the current view scale.
+/// At broad scales the satellite texture supplies the forest backdrop; individual
+/// tree positions are illustrative samples, not remotely sensed observations.
+struct KareliaForestPlan: Equatable {
+    static let maxSamples = 120_000
+    let spacingMeters: Float
+    let minX: Int, maxX: Int, minZ: Int, maxZ: Int
+
+    init(extentMeters: Float, centerEast: Float, centerSouth: Float, distance: Float) {
+        let halfExtent = extentMeters / 2
+        let radius = min(extentMeters, max(600, distance * 200))
+        let left = max(-halfExtent, centerEast - radius)
+        let right = min(halfExtent, centerEast + radius)
+        let top = max(-halfExtent, centerSouth - radius)
+        let bottom = min(halfExtent, centerSouth + radius)
+        var spacing: Float = 8
+        func indices(_ minValue: Float, _ maxValue: Float, _ step: Float) -> (Int, Int) {
+            (Int(floor(minValue / step)), Int(ceil(maxValue / step)) - 1)
+        }
+        var x = indices(left, right, spacing), z = indices(top, bottom, spacing)
+        while (x.1 - x.0 + 1) * (z.1 - z.0 + 1) > Self.maxSamples {
+            spacing *= 2
+            x = indices(left, right, spacing)
+            z = indices(top, bottom, spacing)
+        }
+        spacingMeters = spacing
+        minX = x.0; maxX = x.1; minZ = z.0; maxZ = z.1
+    }
+
+    func positions(in cover: KareliaLandcover) -> [SIMD2<Float>] {
+        guard minX <= maxX, minZ <= maxZ else { return [] }
+        var result = [SIMD2<Float>]()
+        result.reserveCapacity((maxX - minX + 1) * (maxZ - minZ + 1))
+        func random(_ x: Int, _ z: Int, _ salt: UInt64) -> Float {
+            var h = UInt64(bitPattern: Int64(x)) &* 0x9E3779B97F4A7C15
+                ^ UInt64(bitPattern: Int64(z)) &* 0xBF58476D1CE4E5B9 ^ salt
+            h = (h ^ (h >> 30)) &* 0xBF58476D1CE4E5B9
+            h = (h ^ (h >> 27)) &* 0x94D049BB133111EB
+            return Float((h ^ (h >> 31)) >> 40) / Float(1 << 24)
+        }
+        for z in minZ...maxZ {
+            for x in minX...maxX {
+                let east = (Float(x) + 0.1 + 0.8 * random(x, z, 1)) * spacingMeters
+                let south = (Float(z) + 0.1 + 0.8 * random(x, z, 2)) * spacingMeters
+                if cover.value(east: east, south: south) == 2 {
+                    result.append(SIMD2(east, south))
+                }
+            }
+        }
+        return result
+    }
+}

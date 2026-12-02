@@ -65,7 +65,7 @@ private final class KareliaController: ObservableObject {
     var targetSouth: Float = 0
     var distance: Float = 1600 // RealityKit units; one unit represents 100 m.
     var angle: Float = .pi / 4
-    var forestCentre: SIMD2<Float>?
+    var forestPlan: KareliaForestPlan?
     var treeCount = 0
     var candidates = [Candidate]()
     var candidateIndex = -1
@@ -240,57 +240,41 @@ private final class KareliaController: ObservableObject {
         let position = target + SIMD3<Float>(sin(angle) * distance * 0.78, distance * 0.8,
                                              cos(angle) * distance * 0.78)
         camera.look(at: target, from: position, relativeTo: nil)
-        if distance < 50 {
-            let center = SIMD2<Float>(targetEast, targetSouth)
-            if forestCentre == nil || simd_distance(center, forestCentre!) > 250 {
-                do { try rebuildTrees(center: center) } catch { status = "Ошибка леса: \(error)"; return }
-            }
-            trees?.isEnabled = treeCount > 0
-            if var material = treeMaterial {
-                material.custom.value = [position.x, position.y, position.z, atlasScale]
-                trees?.model?.materials = [material]
-                treeMaterial = material
-            }
-        } else { trees?.isEnabled = false }
+        let plan = KareliaForestPlan(extentMeters: field.extentMeters, centerEast: targetEast,
+                                     centerSouth: targetSouth, distance: distance)
+        if plan != forestPlan {
+            do { try rebuildTrees(plan: plan) } catch { status = "Ошибка леса: \(error)"; return }
+        }
+        trees?.isEnabled = treeCount > 0
+        if var material = treeMaterial {
+            material.custom.value = [position.x, position.y, position.z, atlasScale]
+            trees?.model?.materials = [material]
+            treeMaterial = material
+        }
         guard let manifest else { return }
         status = "100 × 100 км · \(manifest.pixelSizeM) м/пиксель · изменения: 2025–2026"
     }
 
-    private func rebuildTrees(center: SIMD2<Float>) throws {
+    private func rebuildTrees(plan: KareliaForestPlan) throws {
         guard let field = heightField, let cover = landcover, let trees, let model = trees.model else { return }
-        // Trees are procedural illustrations sampled only on 2021 tree-cover cells.
-        var points = [SIMD3<Float>]()
-        points.reserveCapacity(30_000)
-        var state: UInt64 = UInt64(bitPattern: Int64(center.x.rounded())) &* 31 &+ UInt64(bitPattern: Int64(center.y.rounded()))
-        func random() -> Float {
-            state &+= 0x9E3779B97F4A7C15
-            var v = state
-            v = (v ^ (v >> 30)) &* 0xBF58476D1CE4E5B9
-            v = (v ^ (v >> 27)) &* 0x94D049BB133111EB
-            return Float((v ^ (v >> 31)) >> 40) / Float(1 << 24)
-        }
-        for _ in 0..<90_000 {
-            let east = center.x + (random() - 0.5) * 1000
-            let south = center.y + (random() - 0.5) * 1000
-            guard cover.value(east: east, south: south) == 2 else { continue }
-            points.append([east / 100, field.elevation(east: east, south: south) / 100, south / 100])
-            if points.count == 30_000 { break }
-        }
+        let points = plan.positions(in: cover)
         treeCount = points.count
-        guard !points.isEmpty else { trees.isEnabled = false; forestCentre = center; return }
+        guard !points.isEmpty else { forestPlan = plan; trees.isEnabled = false; return }
         let data = try LowLevelInstanceData(instanceCount: points.count)
         data.withMutableTransforms { transforms in
             for (index, point) in points.enumerated() {
                 var matrix = matrix_identity_float4x4
-                matrix.columns.3 = [point.x, point.y, point.z, 1]
+                matrix.columns.3 = [point.x / 100, field.elevation(east: point.x, south: point.y) / 100,
+                                    point.y / 100, 1]
                 transforms[index] = matrix
             }
         }
-        let margin: Float = 7
-        let box = BoundingBox(min: [center.x / 100 - margin, -5, center.y / 100 - margin],
-                              max: [center.x / 100 + margin, 10, center.y / 100 + margin])
+        let margin: Float = 1
+        let step = plan.spacingMeters / 100
+        let box = BoundingBox(min: [Float(plan.minX) * step - margin, -5, Float(plan.minZ) * step - margin],
+                              max: [Float(plan.maxX + 1) * step + margin, 10, Float(plan.maxZ + 1) * step + margin])
         trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: box))
-        forestCentre = center
+        forestPlan = plan
     }
 }
 

@@ -23,6 +23,29 @@ import Foundation
         precondition(shares[0] == 0 && shares[4] == 0 && shares[6] == 0)
         let unknown = try KareliaLandcover(extentMeters: 100, width: 2, height: 2, pixels: [0, 0, 2, 2])
         precondition(unknown.areaPercentages()[0] == 50 && unknown.areaPercentages()[2] == 50)
+        // A forest covers the whole dataset, not only a kilometre around the origin.
+        let forest = try KareliaLandcover(extentMeters: 100_000, width: 2, height: 2, pixels: [2, 2, 2, 1])
+        let overview = KareliaForestPlan(extentMeters: 100_000, centerEast: 0, centerSouth: 0, distance: 1600)
+        let overviewPoints = overview.positions(in: forest)
+        precondition(!overviewPoints.isEmpty && overviewPoints.count <= 120_000)
+        precondition(overviewPoints.contains { $0.x < -40_000 && $0.y < -40_000 })
+        precondition(overviewPoints.contains { $0.x > 40_000 && $0.y < -40_000 })
+        precondition(overviewPoints.allSatisfy { forest.value(east: $0.x, south: $0.y) == 2 })
+        let near = KareliaForestPlan(extentMeters: 100_000, centerEast: -30_000, centerSouth: -30_000, distance: 0.25)
+        let moved = KareliaForestPlan(extentMeters: 100_000, centerEast: 30_000, centerSouth: -30_000, distance: 0.25)
+        precondition(near.spacingMeters < overview.spacingMeters)
+        precondition(near.positions(in: forest).contains { abs($0.x + 30_000) < 600 })
+        precondition(moved.positions(in: forest).contains { abs($0.x - 30_000) < 600 })
+        precondition(near.positions(in: forest) == near.positions(in: forest))
+        let shifted = KareliaForestPlan(extentMeters: 100_000, centerEast: -29_800, centerSouth: -30_000, distance: 0.25)
+        let common = Set(near.positions(in: forest)).intersection(shifted.positions(in: forest))
+        precondition(common.count > 10_000, "Panning must preserve tree positions in the overlapping area")
+        for distance: Float in [0.25, 5, 50, 1600] {
+            let plan = KareliaForestPlan(extentMeters: 100_000, centerEast: 0, centerSouth: 0, distance: distance)
+            precondition((plan.maxX - plan.minX + 1) * (plan.maxZ - plan.minZ + 1) <= 120_000)
+        }
+        let boundary = KareliaForestPlan(extentMeters: 100_000, centerEast: 49_900, centerSouth: -49_900, distance: 0.25)
+        precondition(boundary.positions(in: forest).allSatisfy { abs($0.x) < 50_000 && abs($0.y) < 50_000 })
         print("Karelia geometry: orientation, interpolation, edges and validation verified")
     }
 }

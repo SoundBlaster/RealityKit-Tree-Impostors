@@ -96,6 +96,11 @@ estimated changes, imagery dates, source and resolution.
 `analysis-indices.npz` preserves the input NDVI arrays, mask and 2021 classes in
 the external generated dataset; it is not required in the app bundle.
 The `KareliaMac` and `KareliaIOS` Xcode schemes use the same bundled dataset.
-The overview mesh samples the DEM every 800 m; nearby procedural fir trees use
-the same mesh surface for their roots. The full scene is not populated with
-individual trees: a bounded patch is generated around the nearby camera target.
+The overview mesh samples the DEM every 800 m; procedural fir trees use the same
+mesh surface for their roots. The renderer samples eligible forest cover across
+the camera's region, including the complete dataset at overview scale, rather
+than restricting trees to one fixed kilometre. It caps each sampling plan at
+120,000 candidate positions and increases spacing as the view expands. At wide
+scales, the satellite texture represents the forest between sampled trees; this
+is not a complete inventory or a measurement of forest density. Sampling is
+anchored to the world grid, but a scale change can replace the sample set.
