@@ -271,8 +271,8 @@ The inset covers 2 × 2 km in UTM zone 36N. It contains 1,001 × 1,001 height
 samples at 2 m spacing. At close range, 25 tiles replace the corresponding
 10 × 10 cells in the regional mesh. A 100 m transition around the perimeter
 brings the inset onto the regional surface. The tallest and lowest vertices
-of the bundled inset differ by 36.6 m. Imagery and land-cover masks still
-have 50 m pixels. Individual rocks and their positions are illustrative.
+of the bundled inset differ by 36.6 m. Regional imagery and land-cover masks have 50 m pixels.
+The summer inset also has a local shoreline and colour image, described below. Individual rocks and their positions are illustrative.
 
 The optical stereo mosaic is a digital surface model. The importer subtracts
 the local EGM2008 geoid undulation (15.65–15.68 m) to match the Copernicus
@@ -311,4 +311,41 @@ python Tools/karelia/relief.py Resources/Karelia --out /path/to/staged/shore
 cp /path/to/staged/shore/{manifest.json,elevation.f32,shore-relief.json,shore-elevation.f32} Resources/Karelia/
 python Tools/karelia/verify_dataset.py Resources/Karelia
 python Tools/karelia/check_shore_lidar.py Resources/Karelia
+```
+
+## Summer shoreline
+
+At **К берегу**, toggle **Берег 10 м** on the summer layer to compare the same
+viewpoint with the regional 50 m water mask. The shoreline switch is independent
+of terrain resolution. Water shading, the local colour photograph, procedural
+shore rocks, and wet/dry ground placement all switch together. The analytical
+land-cover layer and its area legend continue to report the regional dataset.
+
+The 2 × 2 km inset uses Sentinel-2B L2A tile 36VWR acquired on 28 August 2026.
+The green (B03) and near-infrared (B08) bands and true-colour image have 10 m
+spacing. All 40,000 source cells passed the clear-pixel mask (SCL classes 4, 5
+and 6, with both bands and imagery present). The estimator uses the green–NIR
+zero crossing. Near SCL water it also accepts locally dark NIR reflectance:
+some dark lake water has more NIR than green. Clear interior lake and bank
+samples yield a local NIR cutoff of 0.02961. [Scene record and assets](https://earth-search.aws.element84.com/v1/collections/sentinel-2-l2a/items/S2B_36VWR_20260828_0_L2A)
+· [Copernicus Sentinel-2 documentation](https://documentation.dataspace.copernicus.eu/Data/SentinelMissions/Sentinel2.html).
+
+The renderer samples a signed-distance-derived coverage mask on a 2 m display
+grid. A deterministic perturbation in UTM metres combines noise with 8 m and
+19 m spatial periods. Its amplitude is bounded by 1.25 m and tapers to zero
+10 m from the estimated contour. This is illustrative subpixel variation.
+Ground placement reads the same baked bytes as Metal. The image and mask
+feather onto the regional layers over the outer 50 m of the inset. Cloudy or
+invalid areas fall back to the regional data.
+
+The new display contour encloses 33.15% water in this cropped square, compared
+with 34.22% for the regional mask sampled at the same points. Different input
+sources and grid spacings contribute to this difference. To rebuild with
+NumPy, SciPy, Rasterio and Pillow, stage the outputs, copy all three and run
+the package verifier.
+
+```sh
+python Tools/karelia/build_waterline.py Resources/Karelia --out /path/to/staged/waterline
+cp /path/to/staged/waterline/{shore-water.json,shore-water.u8,shore-summer.png} Resources/Karelia/
+python Tools/karelia/verify_dataset.py Resources/Karelia
 ```

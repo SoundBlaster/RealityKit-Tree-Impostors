@@ -140,6 +140,17 @@ private extension KareliaForestPlan {
         }
         let shorePlan = KareliaDetailPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 1)
         let lake = try bank(2)
+        // Refined water cuts across both an old forest cell and an old water cell.
+        var detailed = lake
+        let waterline = try KareliaWaterline(origin: [-20,-20], span: 40, side: 4,
+            pixels: [255, 255, 255, 255, 192, 192, 192, 192, 64, 64, 64, 64, 0, 0, 0, 0])
+        detailed.waterline = waterline
+        precondition(detailed.value(east: -8, south: -12) == 1)
+        precondition(detailed.value(east: 8, south: 12) != 1)
+        precondition(detailed.value(east: 130, south: 100) == lake.value(east: 130, south: 100))
+        let observedBank = detailed.rockyBank(east: 0, south: 1)!
+        precondition(abs(observedBank.distance - 1) < 0.15 && cos(observedBank.yaw) < -0.99)
+        precondition(!detailed.supportsTree(east: -8, south: -12, threshold: 0))
         let rocks = shorePlan.shoreRocks(in: lake)
         precondition(Set(rocks.map(\.kind)).count == 3)
         precondition(Set(rocks.map(\.prototype)) == Set(KareliaDetailPlan.ShoreRock.Prototype.allCases))

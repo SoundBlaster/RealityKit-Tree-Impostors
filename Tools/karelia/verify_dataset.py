@@ -41,6 +41,31 @@ def verify_shore_relief(root, manifest, regional):
             raise ValueError('shore mesh has a discontinuous edge')
 
 
+def verify_waterline(root, manifest):
+    names = ('shore-water.json', 'shore-water.u8', 'shore-summer.png')
+    present = [(root / name).is_file() for name in names]
+    if not any(present):
+        return
+    if not all(present):
+        raise ValueError('summer shoreline needs its metadata, water mask and colour image')
+    meta = json.loads((root / names[0]).read_text())
+    relief = json.loads((root / 'shore-relief.json').read_text())
+    step = manifest['height_step_m']
+    origin = [relief[key] * step - manifest['extent_m']/2 for key in ('column', 'row')]
+    if (meta['origin'] != origin or meta['crs'] != manifest['crs'] or
+            meta['span_m'] != step * relief['cells'] or meta['side'] * meta['display_step_m'] != meta['span_m'] or
+            meta['datetime'][:10] != manifest['current_date']):
+        raise ValueError('summer shoreline reference does not match the shore pilot')
+    for name in names[1:]:
+        if hashlib.sha256((root / name).read_bytes()).hexdigest() != meta['sha256'][name]:
+            raise ValueError(f'shoreline checksum mismatch: {name}')
+    if (root / names[1]).stat().st_size != meta['side'] ** 2:
+        raise ValueError('incorrect shoreline raster length')
+    with Image.open(root / names[2]) as photo:
+        if photo.width != photo.height or photo.width * meta['source_step_m'] != meta['span_m']:
+            raise ValueError('summer image and water mask extents differ')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset', type=Path)
@@ -90,6 +115,7 @@ def main():
     if (heights <= 0).any():
         raise ValueError('unexpected zero or negative height in the inland Karelia pilot')
     verify_shore_relief(root, manifest, heights.reshape(manifest['height_shape']))
+    verify_waterline(root, manifest)
     candidates = json.loads((root / 'candidate-centers.json').read_text())
     to_lonlat = Transformer.from_crs(manifest['crs'], 'EPSG:4326', always_xy=True)
     expected_candidates = georeference_candidates(all_candidate_components(raw), manifest['bounds_m'],

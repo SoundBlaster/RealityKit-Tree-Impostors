@@ -74,12 +74,44 @@ struct KareliaHeightInset {
     }
 }
 
+/// North-first pixels shared with the summer material. The contour is at half coverage.
+struct KareliaWaterline {
+    let origin: SIMD2<Float>
+    let span: Float
+    let side: Int
+    let pixels: [UInt8]
+
+    init(origin: SIMD2<Float>, span: Float, side: Int, pixels: [UInt8]) throws {
+        guard origin.x.isFinite, origin.y.isFinite, span.isFinite, span > 0,
+              (2...10_000).contains(side), pixels.count == side * side else { throw CocoaError(.coderInvalidValue) }
+        self.origin = origin
+        self.span = span
+        self.side = side
+        self.pixels = pixels
+    }
+
+    func sample(east: Float, south: Float) -> (coverage: Float, gradient: SIMD2<Float>)? {
+        let uv = (SIMD2(east, south) - origin) / span
+        guard uv.x >= 0, uv.y >= 0, uv.x <= 1, uv.y <= 1 else { return nil }
+        let pixel = simd_clamp(uv * Float(side) - 0.5, .zero, SIMD2(repeating: Float(side - 1)))
+        let x = min(Int(pixel.x), side - 2), z = min(Int(pixel.y), side - 2)
+        let u = pixel.x - Float(x), v = pixel.y - Float(z), i = z * side + x
+        let a = Float(pixels[i])/255, b = Float(pixels[i + 1])/255
+        let c = Float(pixels[i + side])/255, d = Float(pixels[i + side + 1])/255
+        let coverage = (a*(1-u) + b*u)*(1-v) + (c*(1-u) + d*u)*v
+        let gradient = SIMD2((b-a)*(1-v) + (d-c)*v, (c-a)*(1-u) + (d-b)*u) * (Float(side)/span)
+        return (coverage, gradient)
+    }
+}
+
 /// Byte classes use the same north-to-south rows as the generated raster.
 struct KareliaLandcover {
     let extentMeters: Float
     let width: Int
     let height: Int
     let pixels: [UInt8]
+
+    var waterline: KareliaWaterline?
 
     init(extentMeters: Float, width: Int, height: Int, pixels: [UInt8]) throws {
         guard extentMeters.isFinite, extentMeters > 0, width > 0, height > 0,
@@ -95,7 +127,13 @@ struct KareliaLandcover {
     func value(east: Float, south: Float) -> UInt8 {
         let x = east / extentMeters + 0.5, z = south / extentMeters + 0.5
         guard x.isFinite, z.isFinite, x >= 0, z >= 0, x < 1, z < 1 else { return 0 }
-        return pixels[Int(z * Float(height)) * width + Int(x * Float(width))]
+        let category = pixels[Int(z * Float(height)) * width + Int(x * Float(width))]
+        if let local = waterline?.sample(east: east, south: south) {
+            if local.coverage >= 0.5 { return 1 }
+            // Newly dry parts of an old water pixel have no measured vegetation class.
+            if category == 1 { return 4 }
+        }
+        return category
     }
 
     /// Signed metres from the half-coverage contour of the same bilinear mask used by Metal.
@@ -115,9 +153,10 @@ struct KareliaLandcover {
             if categories[i] == 1 { water[i] = 1 }
             if categories[i] == 3 || categories[i] == 0 { invalid += weights[i] }
         }
-        let coverage = simd_dot(weights, water)
+        let local = waterline?.sample(east: east, south: south)
+        let coverage = local?.coverage ?? simd_dot(weights, water)
         guard coverage > 0.02, coverage < 0.98, invalid < 0.08 * (1 - coverage) else { return nil }
-        let gradient = SIMD2((water.y - water.x) * (1-v) + (water.w - water.z) * v,
+        let gradient = local?.gradient ?? SIMD2((water.y - water.x) * (1-v) + (water.w - water.z) * v,
                              (water.z - water.x) * (1-u) + (water.w - water.y) * u) / cell
         let length = simd_length(gradient)
         guard length > 0.0001 else { return nil }
@@ -125,7 +164,11 @@ struct KareliaLandcover {
     }
 
     func mask(for category: UInt8) throws -> CGImage {
-        let values = Data(pixels.map { $0 == category ? UInt8(255) : 0 })
+        try Self.grayscaleImage(pixels.map { $0 == category ? UInt8(255) : 0 }, width: width, height: height)
+    }
+
+    static func grayscaleImage(_ pixels: [UInt8], width: Int, height: Int) throws -> CGImage {
+        let values = Data(pixels)
         guard let provider = CGDataProvider(data: values as CFData),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
                                   bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),

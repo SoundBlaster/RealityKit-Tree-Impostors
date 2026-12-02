@@ -323,11 +323,20 @@ inline half3 summerLake(realitykit::surface_parameters params, float footprint, 
     return half3(mix(body, sky, fresnel) + glint * float3(1.0, 0.91, 0.72));
 }
 
-inline void shadeKarelia(realitykit::surface_parameters params, bool summer) {
+// Both terrain LODs retain their regional UVs for overlays and the ground material.
+[[visible]]
+void kareliaShoreUV(realitykit::geometry_parameters params) {
+    float2 uv = params.geometry().uv0();
+    float2 local = params.uniforms().uv1_transform() * float2(uv.x, 1.0 - uv.y) + params.uniforms().uv1_offset();
+    params.geometry().set_custom_attribute(float4(local, 0, 0));
+}
+
+inline void shadeKarelia(realitykit::surface_parameters params, bool summer, bool shoreInset) {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 uv = params.geometry().uv0();
     float2 mapUV = float2(uv.x, 1.0 - uv.y);
-    half3 base = params.textures().base_color().sample(linear, mapUV).rgb;
+    float2 photoUV = shoreInset ? params.geometry().custom_attribute().xy : mapUV;
+    half3 base = params.textures().base_color().sample(linear, photoUV).rgb;
     float4 settings = params.uniforms().custom_parameter();
     float fade = 1.0 - smoothstep(0.5, 4.0, settings.x);
     float lakeFade = summer ? 1.0 - smoothstep(5.0, 28.0, settings.x) : 0.0;
@@ -336,7 +345,7 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer) {
         params.surface().set_emissive_color(base);
         return;
     }
-    float coverage = float(params.textures().roughness().sample(linear, mapUV).r);
+    float coverage = float(params.textures().roughness().sample(linear, photoUV).r);
     float water = smoothstep(0.32, 0.70, coverage);
     float land = 1.0 - water;
     float2 meters = params.geometry().model_position().xz * 100.0;
@@ -389,10 +398,13 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer) {
 }
 
 [[visible]]
-void kareliaGroundSurface(realitykit::surface_parameters params) { shadeKarelia(params, false); }
+void kareliaGroundSurface(realitykit::surface_parameters params) { shadeKarelia(params, false, false); }
 
 [[visible]]
-void kareliaSummerSurface(realitykit::surface_parameters params) { shadeKarelia(params, true); }
+void kareliaSummerSurface(realitykit::surface_parameters params) { shadeKarelia(params, true, false); }
+
+[[visible]]
+void kareliaShoreSummerSurface(realitykit::surface_parameters params) { shadeKarelia(params, true, true); }
 
 [[visible]]
 void kareliaRockSurface(realitykit::surface_parameters params) {

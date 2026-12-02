@@ -36,6 +36,11 @@ private struct KareliaManifest: Decodable {
     let attribution: [String]
 }
 
+private struct WaterlineMetadata: Decodable {
+    let origin: [Float]
+    let spanM: Float
+    let side: Int
+}
 private struct TreeManifest: Decodable { let orthoScale: Float }
 private struct ShoreReliefMetadata: Decodable {
     let column, row, cells, side: Int
@@ -65,6 +70,9 @@ private final class KareliaController: ObservableObject {
     var terrain: ModelEntity?
     var coarseShore: ModelEntity?
     var fineShoreTiles = [ModelEntity]()
+    var observedWaterline: KareliaWaterline?
+    var shoreSummerMaterial: CustomMaterial?
+    @Published var detailedShoreEnabled = true
     var shoreInset: KareliaHeightInset?
     var shoreFocus = SIMD2<Float>.zero
     @Published var fineReliefEnabled = true
@@ -130,6 +138,14 @@ private final class KareliaController: ObservableObject {
         shoreFocus = [relief.focus[0], relief.focus[1]]
         let cover = try KareliaLandcover(extentMeters: manifest.extentM, width: manifest.shape[1],
             height: manifest.shape[0], pixels: Array(Data(contentsOf: asset("landcover", "u8", subdirectory: "Karelia"))))
+        let waterMeta = try decoder.decode(WaterlineMetadata.self,
+            from: Data(contentsOf: asset("shore-water", "json", subdirectory: "Karelia")))
+        guard waterMeta.origin == [inset.origin.x, inset.origin.y], waterMeta.spanM == inset.span else {
+            throw NSError(domain: "Summer waterline does not align with the shore mesh", code: 1)
+        }
+        let waterline = try KareliaWaterline(origin: inset.origin, span: inset.span, side: waterMeta.side,
+            pixels: Array(Data(contentsOf: asset("shore-water", "u8", subdirectory: "Karelia"))))
+        observedWaterline = waterline
         let canopyMetadata = try decoder.decode(CanopyMetadata.self,
             from: Data(contentsOf: asset("canopy-density", "json", subdirectory: "Karelia")))
         guard canopyMetadata.shape == manifest.shape, canopyMetadata.boundsM == manifest.boundsM,
@@ -212,21 +228,35 @@ private final class KareliaController: ObservableObject {
             material.custom.value = prototype == .slab ? [0.48, 0.60, 0, 0] : [1, 0.23, 0, 0]
             shoreModels[prototype] = ModelComponent(mesh: model.mesh, materials: [material])
         }
+        func photographicMaterial(shader name: String, photo: TextureResource, water: TextureResource,
+                                  summer: Bool, geometry: CustomMaterial.GeometryModifier? = nil) throws -> CustomMaterial {
+            let shader = CustomMaterial.SurfaceShader(named: name, in: library)
+            var mat = try CustomMaterial(surfaceShader: shader, geometryModifier: geometry, lightingModel: .unlit)
+            mat.baseColor = .init(tint: .white, texture: .init(photo))
+            mat.custom.texture = .init(groundTexture)
+            mat.roughness = .init(texture: .init(water))
+            if summer {
+                mat.emissiveColor = .init(texture: .init(lakeWaves))
+                mat.metallic = .init(texture: .init(wetlandMask))
+            }
+            return mat
+        }
+        let localWater = try TextureResource(image: KareliaLandcover.grayscaleImage(waterline.pixels,
+            width: waterline.side, height: waterline.side), options: .init(semantic: .raw))
+        let shorePhoto = try TextureResource.load(contentsOf: asset("shore-summer", "png", subdirectory: "Karelia"),
+                                                  options: .init(semantic: .color))
+        var localSummer = try photographicMaterial(shader: "kareliaShoreSummerSurface", photo: shorePhoto,
+            water: localWater, summer: true, geometry: .init(named: "kareliaShoreUV", in: library))
+        localSummer.secondaryTextureCoordinateTransform = .init(
+            offset: -(inset.origin + field.extentMeters / 2) / inset.span,
+            scale: SIMD2(repeating: field.extentMeters / inset.span))
+        shoreSummerMaterial = localSummer
         terrainMaterials = try ["recent-display", "satellite-display", "candidate-overlay", "cover-map"].enumerated().map { index, name -> any RealityKit.Material in
             let texture = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
                                                    options: .init(semantic: .color))
             if index < 2 {
-                let shader = CustomMaterial.SurfaceShader(named: index == 1 ? "kareliaSummerSurface" : "kareliaGroundSurface", in: library)
-                var mat = try CustomMaterial(surfaceShader: shader, geometryModifier: nil, lightingModel: .unlit)
-                mat.baseColor = .init(tint: .white, texture: .init(texture))
-                mat.custom.texture = .init(groundTexture)
-                mat.roughness = .init(texture: .init(waterMask))
-                if index == 1 {
-                    mat.emissiveColor = .init(texture: .init(lakeWaves))
-                    mat.metallic = .init(texture: .init(wetlandMask))
-                }
-                mat.custom.value = [distance, 0, 0, 0]
-                return mat
+                return try photographicMaterial(shader: index == 1 ? "kareliaSummerSurface" : "kareliaGroundSurface",
+                                                photo: texture, water: waterMask, summer: index == 1)
             }
             var mat = UnlitMaterial()
             mat.color = .init(tint: .white, texture: .init(texture))
@@ -343,25 +373,49 @@ private final class KareliaController: ObservableObject {
     func setLayer(_ index: Int) {
         guard terrainMaterials.indices.contains(index) else { return }
         layerIndex = index
+        if synchronizeWaterline() { updateCamera() }
         updateTerrainMaterial()
         for entity in detailEntities { entity.isEnabled = index < 2 }
     }
 
-    private func updateTerrainMaterial() {
-        var selected = terrainMaterials[layerIndex]
-        if var material = selected as? CustomMaterial {
-            if shadowsEnabled, let window = shadowWindow, let shadowTexture {
-                material.ambientOcclusion = .init(texture: .init(shadowTexture))
-                material.custom.value = [distance, window.origin.x / 100, window.origin.y / 100,
-                                         100 / KareliaShadowWindow.meters]
-            } else {
-                material.custom.value = [distance, 0, 0, 0]
-            }
-            selected = material
+    private func synchronizeWaterline() -> Bool {
+        let active = detailedShoreEnabled && layerIndex == 1
+        guard active != (landcover?.waterline != nil) else { return false }
+        landcover?.waterline = active ? observedWaterline : nil
+        forestPlan = nil
+        detailPlan = nil
+        shadowWindow = nil
+        return true
+    }
+
+    func setDetailedShore(_ enabled: Bool) {
+        detailedShoreEnabled = enabled
+        if synchronizeWaterline() { updateCamera() }
+    }
+
+    private func cameraMaterial(_ selected: any RealityKit.Material) -> any RealityKit.Material {
+        guard var material = selected as? CustomMaterial else { return selected }
+        if shadowsEnabled, let window = shadowWindow, let shadowTexture {
+            material.ambientOcclusion = .init(texture: .init(shadowTexture))
+            material.custom.value = [distance, window.origin.x / 100, window.origin.y / 100,
+                                     100 / KareliaShadowWindow.meters]
+        } else {
+            material.custom.value = [distance, 0, 0, 0]
         }
-        terrain?.model?.materials = [selected]
-        coarseShore?.model?.materials = [selected]
-        for tile in fineShoreTiles { tile.model?.materials = [selected] }
+        return material
+    }
+
+    private func updateTerrainMaterial() {
+        let regional = cameraMaterial(terrainMaterials[layerIndex])
+        terrain?.model?.materials = [regional]
+        let local: any RealityKit.Material
+        if landcover?.waterline != nil, let shoreSummerMaterial {
+            local = cameraMaterial(shoreSummerMaterial)
+        } else {
+            local = regional
+        }
+        coarseShore?.model?.materials = [local]
+        for tile in fineShoreTiles { tile.model?.materials = [local] }
     }
 
     func toggleShadows() {
@@ -690,6 +744,10 @@ private struct KareliaContentView: View {
             HStack {
                 Button("Следующий участок") { controller.nextCandidate() }
                     .disabled(controller.candidates.isEmpty)
+                if controller.layerIndex == 1 {
+                    Toggle("Берег 10 м", isOn: Binding(get: { controller.detailedShoreEnabled },
+                                                       set: controller.setDetailedShore)).toggleStyle(.button)
+                }
                 Button("Источники") { controller.showAttribution = true }
             }.padding(.bottom, 4)
         }
@@ -702,6 +760,7 @@ private struct KareliaContentView: View {
                     Text("Плотность растительности приблизительно основана на Meta/WRI CHMv2 (снимки разных лет, в основном 2010-е), CC BY 4.0, исходные снимки © Vantor: https://registry.opendata.aws/dataforgood-fb-forestsv2/. Это модель высоты крон, а не перепись деревьев; свежие изменения леса в исходных данных могут отсутствовать.")
                     Text("У берега доступна сетка 2 м из ArcticDEM v4.1, Porter et al. (2023), Polar Geospatial Center, CC BY 4.0. Высоты приведены к EGM2008. Под лесом применён фильтр крон.")
                     Link("Источник ArcticDEM", destination: URL(string: "https://doi.org/10.7910/DVN/3VDC4W")!)
+                    Text("Летняя линия воды на участке 2 × 2 км оценена по зелёному и ближнему инфракрасному каналам Sentinel-2 за 28 августа 2026 года. По кромке добавлена визуальная неровность до 1,25 м.")
                     Text("Береговые скалы и валуны расставлены процедурно вдоль границы воды. Сканы Poly Haven (CC0): Coast Land Rocks 02, Boulder 01 и Namaqualand Boulder 05. Авторы — Rob Tuytel, Rico Cilliers, Jenelle van Heerden и Dario Barresi.")
                     Text("Модель пихты: Fir Tree 01, Rico Cilliers / Poly Haven, CC0. Размер и расположение деревьев сгенерированы для визуализации.")
                     ForEach(controller.manifest?.attribution ?? [], id: \.self) { Text($0).font(.caption) }
