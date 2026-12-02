@@ -308,7 +308,19 @@ void kareliaGroundSurface(realitykit::surface_parameters params) {
     // Near the camera the 50 m photograph cannot resolve ground detail.
     // Cross-fade in the illustrative texture; keep the map photograph at scale.
     half3 localGround = ground * half(1.35 + 0.16 * variation.y);
-    params.surface().set_emissive_color(mix(base, localGround, half(fade * land * 0.65)));
+    half3 color = mix(base, localGround, half(fade * land * 0.65));
+    float4 settings = params.uniforms().custom_parameter();
+    if (settings.w > 0.0) {
+        float2 shadowUV = (params.geometry().model_position().xz - settings.yz) * settings.w;
+        float edge = min(min(shadowUV.x, 1.0 - shadowUV.x), min(shadowUV.y, 1.0 - shadowUV.y));
+        if (edge > 0.0) {
+            constexpr sampler maskSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+            half sun = params.textures().ambient_occlusion().sample(maskSampler, shadowUV).r;
+            half shade = (1.0h - sun) * half(fade * land * smoothstep(0.0, 0.08, edge));
+            color *= mix(half3(1), half3(0.32h, 0.39h, 0.48h), shade);
+        }
+    }
+    params.surface().set_emissive_color(color);
 }
 
 [[visible]]

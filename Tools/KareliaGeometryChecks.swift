@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 private extension KareliaForestPlan {
     func positions(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [SIMD2<Float>] {
@@ -80,6 +81,38 @@ private extension KareliaForestPlan {
         precondition(fringe.count > max(10, 3 * interior.count))
         let strips = Dictionary(grouping: fringe) { Int(floor($0.position.y / 12)) }
         precondition(strips.values.contains { $0.count >= 4 } && strips.count < 21)
+        // A single atlas shadow extends away from the trunk in the sun's world direction.
+        let resources = URL(fileURLWithPath: "Resources/KareliaTree", isDirectory: true)
+        let stamp = try KareliaShadowStamp(resources: resources)
+        let window = KareliaShadowWindow(center: [0, 0])
+        let tree = KareliaForestPlan.Tree(position: [37, -92], heightScale: 1, widthScale: 1)
+        let flat = try KareliaHeightField(extentMeters: 2000, side: 2, heights: [0, 0, 0, 0])
+        func shadowStats(_ tree: KareliaForestPlan.Tree, _ window: KareliaShadowWindow) throws -> (SIMD2<Float>, Float) {
+            let image = try stamp.mask(for: [tree], in: window, field: flat, atlasMeters: 16.46)
+            let data = image.dataProvider!.data!
+            defer { withExtendedLifetime(data) {} }
+            let bytes = CFDataGetBytePtr(data)!
+            var centroid = SIMD2<Float>.zero, weight: Float = 0
+            for y in 0..<image.height {
+                for x in 0..<image.width {
+                    let coverage = Float(255 - bytes[y * image.bytesPerRow + x]) / 255
+                    guard coverage > 0 else { continue }
+                    let pixel = SIMD2<Float>(Float(x) + 0.5, Float(y) + 0.5)
+                    centroid += (window.origin + pixel * (KareliaShadowWindow.meters / Float(image.width))) * coverage
+                    weight += coverage
+                }
+            }
+            precondition(weight > 0)
+            return (centroid / weight, weight)
+        }
+        let (center, area) = try shadowStats(tree, window)
+        let offset = center - tree.position
+        precondition(offset.x * stamp.away.x + offset.y * stamp.away.y > 1)
+        precondition(abs(offset.x * stamp.away.y - offset.y * stamp.away.x) < 2)
+        let (youngCenter, youngArea) = try shadowStats(.init(position: tree.position, heightScale: 0.35, widthScale: 0.35), window)
+        precondition(youngArea < area * 0.25 && abs(youngCenter.x - tree.position.x) < abs(offset.x))
+        let movedCenter = try shadowStats(tree, KareliaShadowWindow(center: [64, 32])).0
+        precondition(abs(center.x - movedCenter.x) < 0.1 && abs(center.y - movedCenter.y) < 0.1)
         // Canopy is a historical density hint, never a replacement for land cover.
         let fullForest = try KareliaLandcover(extentMeters: 400, width: 2, height: 2, pixels: [2, 2, 2, 2])
         let highDensity = try KareliaCanopyDensity(extentMeters: 400, width: 2, height: 2, pixels: [100, 100, 100, 100])

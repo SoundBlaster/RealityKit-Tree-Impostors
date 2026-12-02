@@ -76,7 +76,11 @@ private final class KareliaController: ObservableObject {
     var distance: Float = 1600 // RealityKit units; one unit represents 100 m.
     var angle: Float = .pi / 4
     var forestPlan: KareliaForestPlan?
-    var treeCount = 0
+    var renderedTrees = [KareliaForestPlan.Tree]()
+    var shadowStamp: KareliaShadowStamp?
+    var shadowWindow: KareliaShadowWindow?
+    var shadowTexture: TextureResource?
+    @Published var shadowsEnabled = true
     var candidates = [Candidate]()
     var candidateIndex = -1
 
@@ -204,6 +208,7 @@ private final class KareliaController: ObservableObject {
         let (entity, material) = try GPUImpostor.make(scale: atlasScale,
             atlasURL: asset("atlas", "png", subdirectory: "KareliaTree"),
             metadataURL: asset("metadata", "png", subdirectory: "KareliaTree"), focusedView: true)
+        shadowStamp = try KareliaShadowStamp(resources: asset("manifest", "json", subdirectory: "KareliaTree").deletingLastPathComponent())
         trees = entity
         treeMaterial = material
         entity.isEnabled = false
@@ -245,11 +250,22 @@ private final class KareliaController: ObservableObject {
 
     private func updateTerrainMaterial() {
         if var material = terrainMaterials[layerIndex] as? CustomMaterial {
-            material.custom.value = [distance, 0, 0, 0]
+            if shadowsEnabled, let window = shadowWindow, let shadowTexture {
+                material.ambientOcclusion = .init(texture: .init(shadowTexture))
+                material.custom.value = [distance, window.origin.x / 100, window.origin.y / 100,
+                                         100 / KareliaShadowWindow.meters]
+            } else {
+                material.custom.value = [distance, 0, 0, 0]
+            }
             terrain?.model?.materials = [material]
         } else {
             terrain?.model?.materials = [terrainMaterials[layerIndex]]
         }
+    }
+
+    func toggleShadows() {
+        shadowsEnabled.toggle()
+        updateTerrainMaterial()
     }
 
     func zoom(_ factor: Float) { distance = max(0.15, min(2400, distance * factor)); updateCamera() }
@@ -303,8 +319,21 @@ private final class KareliaController: ObservableObject {
         camera.look(at: target, from: position, relativeTo: nil)
         let plan = KareliaForestPlan(extentMeters: field.extentMeters, centerEast: targetEast,
                                      centerSouth: targetSouth, distance: distance)
-        if plan != forestPlan {
+        let forestChanged = plan != forestPlan
+        if forestChanged {
             do { try rebuildTrees(plan: plan) } catch { status = "Ошибка леса: \(error)"; return }
+        }
+        let nextWindow = distance < 4 ? KareliaShadowWindow(center: [targetEast, targetSouth]) : nil
+        if forestChanged || nextWindow != shadowWindow {
+            do {
+                if let nextWindow, let shadowStamp, !renderedTrees.isEmpty {
+                    let mask = try shadowStamp.mask(for: renderedTrees, in: nextWindow, field: field, atlasMeters: atlasScale * 100)
+                    shadowTexture = try TextureResource(image: mask, options: .init(semantic: .raw))
+                } else {
+                    shadowTexture = nil
+                }
+                shadowWindow = nextWindow
+            } catch { status = "Ошибка теней: \(error)"; return }
         }
         let nextDetailPlan = KareliaDetailPlan(extentMeters: field.extentMeters, centerEast: targetEast,
                                                centerSouth: targetSouth, distance: distance)
@@ -312,7 +341,7 @@ private final class KareliaController: ObservableObject {
             do { try rebuildDetails(plan: nextDetailPlan) } catch { status = "Ошибка деталей: \(error)"; return }
         }
         if layerIndex < 2 { updateTerrainMaterial() }
-        trees?.isEnabled = treeCount > 0
+        trees?.isEnabled = !renderedTrees.isEmpty
         if var material = treeMaterial {
             material.custom.value = [position.x, position.y, position.z, atlasScale]
             trees?.model?.materials = [material]
@@ -325,7 +354,7 @@ private final class KareliaController: ObservableObject {
     private func rebuildTrees(plan: KareliaForestPlan) throws {
         guard let field = heightField, let cover = landcover, let trees, let model = trees.model else { return }
         let instances = plan.trees(in: cover, density: canopyDensity)
-        treeCount = instances.count
+        renderedTrees = instances
         guard !instances.isEmpty else { forestPlan = plan; trees.isEnabled = false; return }
         let data = try LowLevelInstanceData(instanceCount: instances.count)
         data.withMutableTransforms { transforms in
@@ -497,6 +526,8 @@ private struct KareliaContentView: View {
                 Button("−") { controller.zoom(2) }
                 Button("+") { controller.zoom(0.5) }
                 Button("↻") { controller.rotate() }
+                Toggle("Тени", isOn: Binding(get: { controller.shadowsEnabled }, set: { _ in controller.toggleShadows() }))
+                    .toggleStyle(.button).disabled(controller.layerIndex >= 2)
             }.buttonStyle(.bordered)
             HStack {
                 Button("←") { controller.pan(east: -1, south: 0) }

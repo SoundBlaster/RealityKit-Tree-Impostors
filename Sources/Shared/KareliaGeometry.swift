@@ -1,4 +1,7 @@
 import Foundation
+import CoreGraphics
+import ImageIO
+import simd
 
 /// Heights in metres, ordered north-to-south and west-to-east.
 /// East and south are offsets from the centre of the projected square.
@@ -216,6 +219,99 @@ struct KareliaForestPlan: Equatable {
                 result.append(Tree(position: [east, south], heightScale: height, widthScale: width))
             }
         }
+        return result
+    }
+}
+
+/// North-west corner of a local shadow texture, in the same east/south metres as the DEM.
+struct KareliaShadowWindow: Equatable {
+    static let meters: Float = 768
+    let origin: SIMD2<Float>
+
+    init(center: SIMD2<Float>) {
+        origin = floor(center / 48) * 48 - Self.meters / 2
+    }
+}
+
+/// Reuse the fir's alpha from the direction closest to its baked directional light.
+struct KareliaShadowStamp {
+    private struct Atlas: Decodable {
+        struct Frame: Decodable { let row, col: Int; let direction: SIMD3<Float>; let rootUV: SIMD2<Float> }
+        struct Lighting: Decodable { let sunEuler: SIMD3<Float> }
+        let grid: Int
+        let frames: [Frame]
+        let bakedLighting: Lighting
+    }
+    private let image: CGImage
+    private let root: SIMD2<Float>
+    private let sunElevation: Float
+    let away: SIMD2<Float>
+
+    init(resources: URL) throws {
+        let atlas = try JSONDecoder().decode(Atlas.self, from: Data(contentsOf: resources.appendingPathComponent("manifest.json")))
+        let e = atlas.bakedLighting.sunEuler
+        // Blender XYZ Euler rotation of local +Z, the direction toward the sun.
+        let sun = SIMD3<Float>(cos(e.z) * sin(e.y) * cos(e.x) + sin(e.z) * sin(e.x),
+                               sin(e.z) * sin(e.y) * cos(e.x) - cos(e.z) * sin(e.x),
+                               cos(e.y) * cos(e.x))
+        guard let frame = atlas.frames.max(by: { dot($0.direction, sun) < dot($1.direction, sun) }),
+              frame.direction.z > 0, atlas.grid > 0,
+              let source = CGImageSourceCreateWithURL(resources.appendingPathComponent("atlas.png") as CFURL, nil)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        away = normalize(SIMD2(-sun.x, sun.y)) // Blender +Y is world north.
+        sunElevation = asin(sun.z)
+        root = frame.rootUV
+        let tile = 96
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: tile * atlas.grid]
+        let rect = CGRect(x: frame.col * tile, y: (atlas.grid - 1 - frame.row) * tile, width: tile, height: tile)
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let crop = thumbnail.cropping(to: rect),
+              let ctx = CGContext(data: nil, width: tile, height: tile, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { throw CocoaError(.fileReadCorruptFile) }
+        let bounds = CGRect(x: 0, y: 0, width: tile, height: tile)
+        ctx.draw(crop, in: bounds)
+        ctx.setBlendMode(.sourceIn)
+        ctx.setFillColor(gray: 0, alpha: 1)
+        ctx.fill(bounds)
+        guard let silhouette = ctx.makeImage() else { throw CocoaError(.coderInvalidValue) }
+        image = silhouette
+    }
+
+    func mask(for trees: [KareliaForestPlan.Tree], in window: KareliaShadowWindow,
+              field: KareliaHeightField, atlasMeters: Float) throws -> CGImage {
+        let side = 1024
+        guard let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side,
+                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue)
+        else { throw CocoaError(.coderInvalidValue) }
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        ctx.interpolationQuality = .medium
+        let units = CGFloat(Float(side) / KareliaShadowWindow.meters)
+        ctx.scaleBy(x: units, y: units)
+        let size = KareliaShadowWindow.meters
+        let right = SIMD2(-away.y, away.x)
+        let margin = atlasMeters * 3
+        for tree in trees {
+            let p = tree.position - window.origin
+            guard p.x >= -margin, p.x <= size + margin, p.y >= -margin, p.y <= size + margin else { continue }
+            let end = tree.position + away * 12
+            let rise = (field.elevation(east: end.x, south: end.y)
+                - field.elevation(east: tree.position.x, south: tree.position.y)) / 12
+            let width = CGFloat(atlasMeters * tree.widthScale)
+            let length = CGFloat(atlasMeters * tree.heightScale / max(0.35, sin(sunElevation) + rise * cos(sunElevation)))
+            // CGContext is Y-up. Raster row zero and terrain texture v=0 both mean north.
+            let transform = CGAffineTransform(a: CGFloat(right.x), b: CGFloat(-right.y),
+                                              c: CGFloat(away.x), d: CGFloat(-away.y),
+                                              tx: CGFloat(p.x), ty: CGFloat(size - p.y))
+            ctx.saveGState()
+            ctx.concatenate(transform)
+            ctx.draw(image, in: CGRect(x: -CGFloat(root.x) * width, y: -CGFloat(root.y) * length,
+                                       width: width, height: length))
+            ctx.restoreGState()
+        }
+        guard let result = ctx.makeImage() else { throw CocoaError(.coderInvalidValue) }
         return result
     }
 }

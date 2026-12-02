@@ -167,6 +167,15 @@ a 23 m grid shifts the samples and varies their blend weight. All three
 scales use map coordinates so the pattern stays fixed during a flyover.
 The overview samples the satellite image directly.
 
+On the two imagery layers, **Тени** switches local canopy shadows on or off.
+The demo takes the alpha silhouette from the existing fir atlas view nearest
+the baked sun, anchors it at each rendered trunk and adjusts the footprint for
+tree size and local DEM slope. A 1024 × 1024 transmittance mask covers a
+768 m square around the camera target. The ground shader fades its border and
+blends back to the satellite image as the camera retreats. Turning the camera
+at a fixed location reuses the same mask. This is illustrative fixed lighting
+on the ground; it does not reconstruct illumination at the time of acquisition.
+
 For this pilot `canopy-density.u8` is aligned with the 50 m land-cover grid.
 It stores a proxy for the share of canopy at least 3 m high: four-by-four
 samples per cell from historical CHMv2, using GDAL nearest-neighbour sampling
