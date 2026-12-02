@@ -176,6 +176,28 @@ blends back to the satellite image as the camera retreats. Turning the camera
 at a fixed location reuses the same mask. This is illustrative fixed lighting
 on the ground; it does not reconstruct illumination at the time of acquisition.
 
+### Summer lake surface
+
+The summer imagery layer renders wind waves on water classified in the bundled
+50 m grid. The material combines three periodic bands with peak wavelengths of
+14.5 m, 2.8 m and 0.56 m. The offline NumPy bake uses seeded directional
+spectra and deep-water dispersion to reconstruct the slopes and heights over
+64 frames per band. The one-pixel wrapped borders and looping harmonics let
+Metal interpolate across tile and frame boundaries. It filters bands by their
+projected pixel size and fades back to the source photograph at overview scale.
+
+The shader uses wave normals for a sky gradient, Fresnel reflection and a sun
+highlight aligned with the fir lighting. The shoreline mask comes from land
+cover. Surface relief is optical, and water depth, actual wind and lake ice
+are unknown. The November composite and the two thematic layers retain their
+own presentation. The bake can be reproduced with
+`python Tools/karelia/bake_lake.py Resources/Karelia/lake-waves.png`.
+
+The three-band approach was inspired by Directed Ocean (MIT). Its WebGPU
+solver evaluates FFT waves at runtime. Karelia uses an independently written,
+precomputed atlas, shared by its macOS and iOS targets.
+[Directed Ocean at the reviewed revision](https://github.com/directed-games/directed-ocean/tree/d667dafa296478fa00912642ff32e2e1ddb115b9)
+
 For this pilot `canopy-density.u8` is aligned with the 50 m land-cover grid.
 It stores a proxy for the share of canopy at least 3 m high: four-by-four
 samples per cell from historical CHMv2, using GDAL nearest-neighbour sampling

@@ -280,48 +280,104 @@ inline float2 groundVariation(float2 p) {
                mix(groundOffset(cell + uint2(0, 1)), groundOffset(cell + uint2(1, 1)), t.x), t.y);
 }
 
-[[visible]]
-void kareliaGroundSurface(realitykit::surface_parameters params) {
+// Three periodic tiles of wave slopes and height, baked by Tools/karelia/bake_lake.py.
+// Each 64-frame loop occupies eight rows. The one-texel wrapped gutter separates frames.
+inline float3 lakeBand(texture2d<half> atlas, float2 meters, float time, int band,
+                       float span, float duration, float footprint, float wavelength) {
+    float detail = 1.0 - smoothstep(0.12, 0.45, footprint / wavelength);
+    if (detail == 0.0) return float3(0);
+    float frame = fract(time / duration) * 64.0;
+    int a = int(frame), b = (a + 1) % 64;
+    float stride = float(atlas.get_width()) / 8.0;
+    float2 within = 1.0 + fract(meters / span) * (stride - 2.0);
+    float2 dimensions = float2(atlas.get_width(), atlas.get_height());
+    float2 uvA = (float2(a % 8, band * 8 + a / 8) * stride + within) / dimensions;
+    float2 uvB = (float2(b % 8, band * 8 + b / 8) * stride + within) / dimensions;
+    constexpr sampler bilinear(coord::normalized, address::clamp_to_edge, filter::linear);
+    float3 raw = mix(float3(atlas.sample(bilinear, uvA, level(0)).rgb),
+                     float3(atlas.sample(bilinear, uvB, level(0)).rgb), fract(frame));
+    return (raw * 255.0 - 128.0) / 254.0 * detail;
+}
+
+inline half3 summerLake(realitykit::surface_parameters params, float footprint, float coverage, half3 photo) {
+    float2 meters = params.geometry().model_position().xz * 100.0;
+    auto atlas = params.textures().emissive_color();
+    float time = params.uniforms().time();
+    float3 longWave = lakeBand(atlas, meters, time, 0, 77.0, 21.0, footprint, 14.5);
+    float3 shortWave = lakeBand(atlas, meters, time, 1, 17.0, 10.0, footprint, 2.8);
+    float3 ripple = lakeBand(atlas, meters, time, 2, 3.7, 5.0, footprint, 0.56);
+    float2 slope = (longWave.xy + shortWave.xy + ripple.xy) * mix(0.65, 1.0, coverage);
+    float3 n = normalize(float3(-slope.x, 1, -slope.y));
+    float3 eye = normalize(params.geometry().view_direction());
+    float3 sun = normalize(float3(-0.56, 0.808, 0.187));
+    float3 reflected = reflect(-eye, n);
+    float horizon = pow(1.0 - saturate(reflected.y), 2.0);
+    float3 sky = mix(float3(0.20, 0.37, 0.50), float3(0.81, 0.88, 0.91), horizon);
+    float fresnel = 0.025 + 0.975 * pow(1.0 - saturate(dot(n, eye)), 5.0);
+    float3 body = mix(float3(0.030, 0.067, 0.060), float3(0.009, 0.046, 0.057), coverage);
+    float diffuse = saturate(dot(n, sun));
+    float crest = saturate(0.46 + 1.1 * longWave.z + 0.5 * shortWave.z);
+    body = (0.92 * body + 0.08 * float3(photo)) * (0.55 + 0.55 * diffuse);
+    body += float3(0.026, 0.048, 0.043) * crest * diffuse;
+    float glint = pow(saturate(dot(reflected, sun)), 76.0) * 0.85;
+    return half3(mix(body, sky, fresnel) + glint * float3(1.0, 0.91, 0.72));
+}
+
+inline void shadeKarelia(realitykit::surface_parameters params, bool summer) {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 uv = params.geometry().uv0();
-    half3 base = params.textures().base_color().sample(linear, float2(uv.x, 1.0 - uv.y)).rgb;
-    float fade = 1.0 - smoothstep(0.5, 4.0, params.uniforms().custom_parameter().x);
-    if (fade == 0.0) {
+    float2 mapUV = float2(uv.x, 1.0 - uv.y);
+    half3 base = params.textures().base_color().sample(linear, mapUV).rgb;
+    float4 settings = params.uniforms().custom_parameter();
+    float fade = 1.0 - smoothstep(0.5, 4.0, settings.x);
+    float lakeFade = summer ? 1.0 - smoothstep(5.0, 28.0, settings.x) : 0.0;
+    if (fade == 0.0 && lakeFade == 0.0) {
         params.surface().set_emissive_color(base);
         return;
     }
-    // The classified overview identifies water, independent of the seasonal
-    // colour of the photograph. The detail is illustrative and local only.
-    half3 cover = params.textures().emissive_color().sample(linear, float2(uv.x, 1.0 - uv.y)).rgb;
-    float water = step(float(cover.r) * 1.4, float(cover.b)) * step(float(cover.g) * 1.12, float(cover.b));
+    float coverage = float(params.textures().roughness().sample(linear, mapUV).r);
+    float water = smoothstep(0.32, 0.70, coverage);
     float land = 1.0 - water;
-    // Two moss footprints (~8 and ~12 m) on different axes. Bend their UVs
-    // gradually over ~23 m so neither footprint repeats regularly on its own.
-    float2 variation = groundVariation(uv * 4300.0);
-    float2 fine = uv * 12000.0 + variation * 0.85;
-    float2 turned = float2(0.8 * uv.x - 0.6 * uv.y, 0.6 * uv.x + 0.8 * uv.y);
-    float2 broad = turned * 8150.0 + float2(0.31, 0.73) - variation.yx * 0.65;
-    constexpr sampler tiled(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
-    auto moss = params.textures().custom();
-    half3 ground = mix(moss.sample(tiled, fine).rgb, moss.sample(tiled, broad).rgb,
-                       half(0.5 + 0.72 * variation.x));
-    // Near the camera the 50 m photograph cannot resolve ground detail.
-    // Cross-fade in the illustrative texture; keep the map photograph at scale.
-    half3 localGround = ground * half(1.35 + 0.16 * variation.y);
-    half3 color = mix(base, localGround, half(fade * land * 0.65));
-    float4 settings = params.uniforms().custom_parameter();
+    float2 meters = params.geometry().model_position().xz * 100.0;
+    float footprint = max(length(dfdx(meters)), length(dfdy(meters)));
+    half3 color = base;
+    if (fade * land > 0.0) {
+        // Two moss footprints (~8 and ~12 m) on different axes. Bend their UVs
+        // gradually over ~23 m so neither footprint repeats regularly on its own.
+        float2 variation = groundVariation(uv * 4300.0);
+        float2 fine = uv * 12000.0 + variation * 0.85;
+        float2 turned = float2(0.8 * uv.x - 0.6 * uv.y, 0.6 * uv.x + 0.8 * uv.y);
+        float2 broad = turned * 8150.0 + float2(0.31, 0.73) - variation.yx * 0.65;
+        constexpr sampler tiled(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
+        auto moss = params.textures().custom();
+        half3 ground = mix(moss.sample(tiled, fine).rgb, moss.sample(tiled, broad).rgb,
+                           half(0.5 + 0.72 * variation.x));
+        // Near the camera the 50 m photograph cannot resolve ground detail.
+        // Cross-fade in the illustrative texture; keep the map photograph at scale.
+        half3 localGround = ground * half(1.35 + 0.16 * variation.y);
+        color = mix(base, localGround, half(fade * land * 0.65));
+    }
+    if (lakeFade * water > 0.0) {
+        color = mix(color, summerLake(params, footprint, coverage, base), half(water * lakeFade));
+    }
     if (settings.w > 0.0) {
         float2 shadowUV = (params.geometry().model_position().xz - settings.yz) * settings.w;
         float edge = min(min(shadowUV.x, 1.0 - shadowUV.x), min(shadowUV.y, 1.0 - shadowUV.y));
         if (edge > 0.0) {
             constexpr sampler maskSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
             half sun = params.textures().ambient_occlusion().sample(maskSampler, shadowUV).r;
-            half shade = (1.0h - sun) * half(fade * land * smoothstep(0.0, 0.08, edge));
+            half shade = (1.0h - sun) * half(fade * (summer ? 1.0 : land) * smoothstep(0.0, 0.08, edge));
             color *= mix(half3(1), half3(0.32h, 0.39h, 0.48h), shade);
         }
     }
     params.surface().set_emissive_color(color);
 }
+
+[[visible]]
+void kareliaGroundSurface(realitykit::surface_parameters params) { shadeKarelia(params, false); }
+
+[[visible]]
+void kareliaSummerSurface(realitykit::surface_parameters params) { shadeKarelia(params, true); }
 
 [[visible]]
 void kareliaPlantSurface(realitykit::surface_parameters params) {

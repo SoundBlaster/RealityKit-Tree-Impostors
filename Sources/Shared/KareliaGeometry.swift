@@ -58,6 +58,17 @@ struct KareliaLandcover {
         return pixels[Int(z * Float(height)) * width + Int(x * Float(width))]
     }
 
+    func waterMask() throws -> CGImage {
+        let values = Data(pixels.map { $0 == 1 ? UInt8(255) : 0 })
+        guard let provider = CGDataProvider(data: values as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+                                  bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true,
+                                  intent: .defaultIntent) else { throw CocoaError(.coderInvalidValue) }
+        return image
+    }
+
     /// Feather forest boundaries inward while keeping every non-forest class empty.
     /// The caller supplies a world-stable random threshold for each candidate.
     func supportsTree(east: Float, south: Float, threshold: Float) -> Bool {

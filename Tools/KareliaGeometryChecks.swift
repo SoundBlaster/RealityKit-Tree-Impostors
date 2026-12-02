@@ -25,6 +25,11 @@ private extension KareliaForestPlan {
         precondition(cover.value(east: -25, south: 25) == 5)
         precondition(cover.value(east: 25, south: 25) == 3)
         precondition(cover.value(east: 51, south: 0) == 0)
+        // The physical material uses the water class, including on dark summer imagery.
+        let classStrip = try KareliaLandcover(extentMeters: 350, width: 7, height: 1, pixels: Array(0...6))
+        let mask = try classStrip.waterMask()
+        let maskData = mask.dataProvider!.data! as Data
+        precondition(mask.width == 7 && mask.height == 1 && Array(maskData.prefix(7)) == [0, 255, 0, 0, 0, 0, 0])
         let shares = cover.areaPercentages()
         precondition(shares.count == 7 && shares[1] == 25 && shares[2] == 25 && shares[3] == 25 && shares[5] == 25)
         precondition(shares[0] == 0 && shares[4] == 0 && shares[6] == 0)

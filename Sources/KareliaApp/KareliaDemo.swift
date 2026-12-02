@@ -161,8 +161,9 @@ private final class KareliaController: ObservableObject {
                                                     options: .init(semantic: .color))
         let stoneTexture = try TextureResource.load(contentsOf: asset("ground-stone", "jpg", subdirectory: "Karelia"),
                                                     options: .init(semantic: .color))
-        let coverTexture = try TextureResource.load(contentsOf: asset("cover-map", "png", subdirectory: "Karelia"),
-                                                    options: .init(semantic: .color))
+        let waterMask = try TextureResource(image: cover.waterMask(), options: .init(semantic: .raw))
+        let lakeWaves = try TextureResource.load(contentsOf: asset("lake-waves", "png", subdirectory: "Karelia"),
+                                                 options: .init(semantic: .raw, mipmapsMode: .none))
         let plantShader = CustomMaterial.SurfaceShader(named: "kareliaPlantSurface", in: library)
         var plant = try CustomMaterial(surfaceShader: plantShader, geometryModifier: nil, lightingModel: .unlit)
         plant.baseColor = .init(tint: .white, texture: .init(plantTexture))
@@ -186,11 +187,12 @@ private final class KareliaController: ObservableObject {
             let texture = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
                                                    options: .init(semantic: .color))
             if index < 2 {
-                let shader = CustomMaterial.SurfaceShader(named: "kareliaGroundSurface", in: library)
+                let shader = CustomMaterial.SurfaceShader(named: index == 1 ? "kareliaSummerSurface" : "kareliaGroundSurface", in: library)
                 var mat = try CustomMaterial(surfaceShader: shader, geometryModifier: nil, lightingModel: .unlit)
                 mat.baseColor = .init(tint: .white, texture: .init(texture))
                 mat.custom.texture = .init(groundTexture)
-                mat.emissiveColor = .init(texture: .init(coverTexture))
+                mat.roughness = .init(texture: .init(waterMask))
+                if index == 1 { mat.emissiveColor = .init(texture: .init(lakeWaves)) }
                 mat.custom.value = [distance, 0, 0, 0]
                 return mat
             }
