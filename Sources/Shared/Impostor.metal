@@ -356,6 +356,13 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer) {
         // Cross-fade in the illustrative texture; keep the map photograph at scale.
         half3 localGround = ground * half(1.35 + 0.16 * variation.y);
         color = mix(base, localGround, half(fade * land * 0.65));
+        if (summer) {
+            half wetland = params.textures().metallic().sample(linear, mapUV).r;
+            half grass = saturate(dot(ground, half3(0.24h, 0.65h, 0.11h)) * 4.5h
+                                  + half(variation.x * 0.38));
+            half3 sedge = mix(half3(0.052h, 0.071h, 0.023h), half3(0.22h, 0.25h, 0.062h), grass);
+            color = mix(color, sedge, smoothstep(0.18h, 0.88h, wetland) * half(fade * land * 0.90));
+        }
     }
     if (lakeFade * water > 0.0) {
         color = mix(color, summerLake(params, footprint, coverage, base), half(water * lakeFade));
@@ -378,6 +385,20 @@ void kareliaGroundSurface(realitykit::surface_parameters params) { shadeKarelia(
 
 [[visible]]
 void kareliaSummerSurface(realitykit::surface_parameters params) { shadeKarelia(params, true); }
+
+[[visible]]
+void kareliaRockSurface(realitykit::surface_parameters params) {
+    constexpr sampler textureSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+    float2 uv = params.geometry().uv0();
+    half3 stone = params.textures().base_color().sample(textureSampler, float2(uv.x, 1.0 - uv.y)).rgb;
+    half mineral = dot(stone, half3(0.24h, 0.65h, 0.11h));
+    stone = mix(mineral * half3(0.98h, 1.00h, 1.02h), stone, 0.27h);
+    float3 n = normalize(params.geometry().normal());
+    float diffuse = saturate(dot(n, float3(-0.56, 0.808, 0.187)));
+    // The lower part of each scan meets the water or damp ground.
+    half dry = half(smoothstep(0.30, 0.64, params.geometry().model_position().y));
+    params.surface().set_emissive_color(stone * half(0.55 + 0.85 * diffuse) * mix(0.60h, 1.0h, dry));
+}
 
 [[visible]]
 void kareliaPlantSurface(realitykit::surface_parameters params) {

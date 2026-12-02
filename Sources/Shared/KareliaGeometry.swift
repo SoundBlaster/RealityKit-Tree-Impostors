@@ -58,8 +58,34 @@ struct KareliaLandcover {
         return pixels[Int(z * Float(height)) * width + Int(x * Float(width))]
     }
 
-    func waterMask() throws -> CGImage {
-        let values = Data(pixels.map { $0 == 1 ? UInt8(255) : 0 })
+    /// Signed metres from the half-coverage contour of the same bilinear mask used by Metal.
+    /// Positive is landward. Marsh, unknown cells and the outer map boundary cannot seed rocks.
+    func rockyBank(east: Float, south: Float) -> (distance: Float, yaw: Float)? {
+        let cell = SIMD2(extentMeters / Float(width), extentMeters / Float(height))
+        let pixel = (SIMD2(east, south) + extentMeters / 2) / cell - 0.5
+        let x = Int(floor(pixel.x)), z = Int(floor(pixel.y))
+        guard x >= 0, z >= 0, x + 1 < width, z + 1 < height else { return nil }
+        let u = pixel.x - Float(x), v = pixel.y - Float(z)
+        let categories = SIMD4(pixels[z * width + x], pixels[z * width + x + 1],
+                               pixels[(z + 1) * width + x], pixels[(z + 1) * width + x + 1])
+        let weights = SIMD4((1-u)*(1-v), u*(1-v), (1-u)*v, u*v)
+        var water = SIMD4<Float>.zero
+        var invalid: Float = 0
+        for i in 0..<4 {
+            if categories[i] == 1 { water[i] = 1 }
+            if categories[i] == 3 || categories[i] == 0 { invalid += weights[i] }
+        }
+        let coverage = simd_dot(weights, water)
+        guard coverage > 0.02, coverage < 0.98, invalid < 0.08 * (1 - coverage) else { return nil }
+        let gradient = SIMD2((water.y - water.x) * (1-v) + (water.w - water.z) * v,
+                             (water.z - water.x) * (1-u) + (water.w - water.y) * u) / cell
+        let length = simd_length(gradient)
+        guard length > 0.0001 else { return nil }
+        return ((0.5 - coverage) / length, atan2(gradient.x, gradient.y))
+    }
+
+    func mask(for category: UInt8) throws -> CGImage {
+        let values = Data(pixels.map { $0 == category ? UInt8(255) : 0 })
         guard let provider = CGDataProvider(data: values as CFData),
               let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
                                   bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
@@ -90,7 +116,7 @@ struct KareliaLandcover {
 
     /// Influence of the nearest forest/open boundary over a nominal 24 m band.
     func fringe(east: Float, south: Float, category: UInt8) -> Float {
-        guard category == 2 || (4...6).contains(category) else { return 0 }
+        guard (2...6).contains(category) else { return 0 }
         let tileX = extentMeters / Float(width), tileZ = extentMeters / Float(height)
         let radius = min(24, tileX, tileZ)
         let x = east + extentMeters / 2, z = south + extentMeters / 2
@@ -361,13 +387,97 @@ struct KareliaDetailPlan: Equatable {
                 let patch = thicket(east, south)
                 let undergrowth = edge * patch
                 let occupancy: Float = 0.09 + 0.15 * patch + 0.72 * undergrowth
+                if category == 3 {
+                    // Open sedge patches across the bog; shrubs concentrate near its forest edge.
+                    guard scatterRandom(x, z, 105) < 0.20 + 0.58 * patch else { continue }
+                    let kind: Kind = scatterRandom(x, z, 103) < edge * patch * 0.32 ? .shrub : .grass
+                    result.append(Point(position: [east, south], kind: kind, variant: scatterRandom(x, z, 104)))
+                    continue
+                }
                 guard scatterRandom(x, z, 105) < occupancy else { continue }
                 let pick = scatterRandom(x, z, 103)
                 let kind: Kind = (category == 5 || category == 6) && pick < 0.06 ? .stump
                     : pick < 0.12 ? .stone : pick < 0.18 + 0.65 * undergrowth ? .shrub : .grass
+                if kind == .stone, let bank = cover.rockyBank(east: east, south: south),
+                   abs(bank.distance) < 20 { continue }
                 result.append(Point(position: [east, south], kind: kind, variant: scatterRandom(x, z, 104)))
             }
         }
         return result
+    }
+}
+
+extension KareliaDetailPlan {
+    struct ShoreRock: Equatable {
+        enum Kind: CaseIterable { case shelf, boulder, cobble }
+        enum Prototype: String, CaseIterable {
+            case slab = "shore-slab", outcrop = "shore-outcrop", boulder = "shore-boulder"
+        }
+        let kind: Kind
+        let prototype: Prototype
+        let position: SIMD2<Float>
+        let size: SIMD3<Float> // east-west length, height and width before rotation, in metres
+        let yaw: Float
+        let burial: Float // fraction of the height below the terrain surface
+    }
+
+    func shoreRocks(in cover: KareliaLandcover) -> [ShoreRock] {
+        guard visible else { return [] }
+        let center = SIMD2(Float(gridX * 24 + 12), Float(gridZ * 24 + 12))
+        var rocks = [ShoreRock]()
+        for kind in ShoreRock.Kind.allCases {
+            let spacing: Float
+            let salt: UInt64
+            switch kind {
+            case .shelf: (spacing, salt) = (10, 210)
+            case .boulder: (spacing, salt) = (3.2, 220)
+            case .cobble: (spacing, salt) = (1.7, 230)
+            }
+            let lo = (center - 120) / spacing, hi = (center + 120) / spacing
+            for z in Int(floor(lo.y))...Int(ceil(hi.y)) {
+                for x in Int(floor(lo.x))...Int(ceil(hi.x)) {
+                    func sample(_ index: UInt64) -> Float { scatterRandom(x, z, salt + index) }
+                    let p = SIMD2(Float(x) + sample(0), Float(z) + sample(1)) * spacing
+                    guard let shore = cover.rockyBank(east: p.x, south: p.y),
+                          (-6...9).contains(shore.distance) else { continue }
+                    // Broad outcrops alternate with cobble beaches, with gaps in both.
+                    let patch = thicket(p.x * 0.38, p.y * 0.38)
+                    let cluster = thicket(p.x * 1.65, p.y * 1.65)
+                    let width: Float, size: SIMD3<Float>, probability: Float, burial: Float
+                    let prototype: ShoreRock.Prototype
+                    let r = sample(3)
+                    switch kind {
+                    case .shelf:
+                        width = 8
+                        prototype = sample(8) < 0.63 ? .slab : .outcrop
+                        let span = 8 + 11 * r
+                        let height = prototype == .slab ? 0.85 + 1.4 * sample(4) : 1.3 + 1.6 * sample(4)
+                        size = [span, height, span * (0.42 + 0.27 * sample(5))]
+                        probability = 0.06 + 0.65 * patch
+                        burial = 0.32
+                    case .boulder:
+                        width = 6
+                        prototype = .boulder
+                        let span = 0.85 + 2.0 * r
+                        size = [span, span * (0.45 + 0.27 * sample(4)), span * (0.57 + 0.27 * sample(5))]
+                        probability = 0.13 + 0.58 * cluster
+                        burial = 0.23
+                    case .cobble:
+                        width = 4
+                        prototype = .boulder
+                        let span = 0.24 + 0.55 * r
+                        size = [span, span * (0.32 + 0.25 * sample(4)), span * (0.63 + 0.25 * sample(5))]
+                        probability = (0.18 + 0.74 * cluster) * (1 - 0.42 * patch)
+                        burial = 0.20
+                    }
+                    guard abs(shore.distance - 0.8) < width, sample(2) < probability else { continue }
+                    let spread: Float = kind == .shelf ? 0.54 : .pi
+                    let yaw = shore.yaw + (2 * sample(6) - 1) * spread + (sample(7) < 0.5 ? 0 : .pi)
+                    rocks.append(.init(kind: kind, prototype: prototype, position: p, size: size, yaw: yaw,
+                                       burial: burial + 0.20 * max(0, -shore.distance / width)))
+                }
+            }
+        }
+        return rocks
     }
 }

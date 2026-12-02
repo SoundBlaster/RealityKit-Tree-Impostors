@@ -222,3 +222,40 @@ The JSON companion records source, sample settings, tile keys, geospatial
 alignment, missing-data fraction and the byte raster's SHA-256. The copied data
 is derived from Meta and World Resources Institute CHMv2, CC BY 4.0, based on
 Vantor imagery; attribution and provenance remain in the demo.
+
+### Rocky shores and summer bogs
+
+The close view places low shelves, rounded boulders and cobbles along the
+half-coverage contour of the lake mask. The local mask gradient provides the
+shore direction. Placement uses metre-scale world coordinates, so revisiting
+a location restores the same rocks. Wider shelves follow the shore, with some
+rock submerged on the water side. Wetland and unknown shores are excluded.
+The 50 m raster locates the approximate shore. The type, size and position of
+each rock are illustrative. Mapped herbaceous wetlands have grassy interiors
+and low shrub patches along forest edges. A separate summer wetland mask
+blends olive sedge and moss tones into the satellite surface at close range.
+
+Three CC0 scans supply the geometry and diffuse maps. Coast Land Rocks 02 is by
+Rob Tuytel and Rico Cilliers. Boulder 01 is by Rico Cilliers. The low slab
+uses Namaqualand Boulder 05 by Jenelle van Heerden and Dario Barresi.
+The desktop and mobile targets share the same instanced meshes. The slab
+uses 720 triangles, the grouped rock formation 1,600 and individual stones 250.
+[Coast Land Rocks 02](https://polyhaven.com/a/coast_land_rocks_02) ·
+[Boulder 01](https://polyhaven.com/a/boulder_01) ·
+[Namaqualand Boulder 05](https://polyhaven.com/a/namaqualand_boulder_05) ·
+[Poly Haven asset license](https://polyhaven.com/license)
+
+To rebuild the meshes, unpack each Poly Haven 1K glTF and its companion files,
+then run the converter in background Blender. Copy the corresponding diffuse
+JPEG to the resource folder as `shore-slab.jpg`, `shore-outcrop.jpg` or
+`shore-boulder.jpg`
+(1,024 px long edge).
+
+```sh
+blender -b --python-exit-code 1 -P Tools/karelia/prepare_shore_scan.py -- \
+  /path/to/coast_land_rocks_02.gltf Resources/Karelia/shore-outcrop.usdc 1600
+blender -b --python-exit-code 1 -P Tools/karelia/prepare_shore_scan.py -- \
+  /path/to/boulder_01.gltf Resources/Karelia/shore-boulder.usdc 250
+blender -b --python-exit-code 1 -P Tools/karelia/prepare_shore_scan.py -- \
+  /path/to/namaqualand_boulder_05.gltf Resources/Karelia/shore-slab.usdc 720
+```

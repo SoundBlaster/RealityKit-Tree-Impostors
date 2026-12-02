@@ -27,9 +27,12 @@ private extension KareliaForestPlan {
         precondition(cover.value(east: 51, south: 0) == 0)
         // The physical material uses the water class, including on dark summer imagery.
         let classStrip = try KareliaLandcover(extentMeters: 350, width: 7, height: 1, pixels: Array(0...6))
-        let mask = try classStrip.waterMask()
+        let mask = try classStrip.mask(for: 1)
         let maskData = mask.dataProvider!.data! as Data
         precondition(mask.width == 7 && mask.height == 1 && Array(maskData.prefix(7)) == [0, 255, 0, 0, 0, 0, 0])
+        let wetland = try classStrip.mask(for: 3)
+        let wetlandData = wetland.dataProvider!.data!
+        precondition(Array(UnsafeBufferPointer(start: CFDataGetBytePtr(wetlandData), count: 7)) == [0, 0, 0, 255, 0, 0, 0])
         let shares = cover.areaPercentages()
         precondition(shares.count == 7 && shares[1] == 25 && shares[2] == 25 && shares[3] == 25 && shares[5] == 25)
         precondition(shares[0] == 0 && shares[4] == 0 && shares[6] == 0)
@@ -118,6 +121,39 @@ private extension KareliaForestPlan {
         precondition(youngArea < area * 0.25 && abs(youngCenter.x - tree.position.x) < abs(offset.x))
         let movedCenter = try shadowStats(tree, KareliaShadowWindow(center: [64, 32])).0
         precondition(abs(center.x - movedCenter.x) < 0.1 && abs(center.y - movedCenter.y) < 0.1)
+        // A 50 m water/forest edge has a narrow, stable band of three rock sizes.
+        func bank(_ category: UInt8) throws -> KareliaLandcover {
+            try KareliaLandcover(extentMeters: 400, width: 8, height: 8,
+                pixels: (0..<64).map { $0 % 8 < 4 ? 1 : category })
+        }
+        let shorePlan = KareliaDetailPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 1)
+        let lake = try bank(2)
+        let rocks = shorePlan.shoreRocks(in: lake)
+        precondition(Set(rocks.map(\.kind)).count == 3)
+        precondition(Set(rocks.map(\.prototype)) == Set(KareliaDetailPlan.ShoreRock.Prototype.allCases))
+        precondition(rocks.filter { $0.prototype == .slab }.allSatisfy { $0.size.y < 0.3 * $0.size.x })
+        precondition(rocks.allSatisfy { (-7...10).contains($0.position.x) })
+        precondition(rocks.contains { $0.position.x < 0 } && rocks.contains { $0.position.x > 0 })
+        let shiftedBank = KareliaDetailPlan(extentMeters: 400, centerEast: 24, centerSouth: 0, distance: 1)
+        precondition(shiftedBank.shoreRocks(in: lake) == rocks)
+        for excluded: UInt8 in [0, 1, 3] {
+            let cover = try bank(excluded)
+            precondition(shorePlan.shoreRocks(in: cover).isEmpty)
+        }
+        let northBank = try KareliaLandcover(extentMeters: 400, width: 8, height: 8,
+            pixels: (0..<64).map { $0 < 32 ? 1 : 2 })
+        let across = northBank.rockyBank(east: 0, south: 3)!
+        precondition(abs(across.distance - 3) < 0.001 && abs(sin(across.yaw)) < 0.001)
+        let along = lake.rockyBank(east: -3, south: 0)!
+        precondition(abs(along.distance + 3) < 0.001 && abs(cos(along.yaw)) < 0.001)
+        let bog = try KareliaLandcover(extentMeters: 400, width: 8, height: 8,
+            pixels: (0..<64).map { $0 % 8 < 4 ? 2 : 3 })
+        let bogPlants = shorePlan.points(in: bog).filter { $0.position.x >= 0 }
+        precondition(bogPlants.contains { $0.kind == .shrub })
+        precondition(bogPlants.allSatisfy { $0.kind == .grass || ($0.kind == .shrub && $0.position.x < 24) })
+        precondition(bogPlants.contains { $0.position.x > 50 })
+        let far = KareliaDetailPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 100)
+        precondition(far.shoreRocks(in: lake).isEmpty)
         // Canopy is a historical density hint, never a replacement for land cover.
         let fullForest = try KareliaLandcover(extentMeters: 400, width: 2, height: 2, pixels: [2, 2, 2, 2])
         let highDensity = try KareliaCanopyDensity(extentMeters: 400, width: 2, height: 2, pixels: [100, 100, 100, 100])

@@ -65,6 +65,7 @@ private final class KareliaController: ObservableObject {
     var plantMaterial: CustomMaterial?
     var shrubMaterial: CustomMaterial?
     var stoneMaterial: UnlitMaterial?
+    var shoreModels = [KareliaDetailPlan.ShoreRock.Prototype: ModelComponent]()
     var detailEntities = [ModelEntity]()
     var detailPlan: KareliaDetailPlan?
     var heightField: KareliaHeightField?
@@ -161,7 +162,8 @@ private final class KareliaController: ObservableObject {
                                                     options: .init(semantic: .color))
         let stoneTexture = try TextureResource.load(contentsOf: asset("ground-stone", "jpg", subdirectory: "Karelia"),
                                                     options: .init(semantic: .color))
-        let waterMask = try TextureResource(image: cover.waterMask(), options: .init(semantic: .raw))
+        let waterMask = try TextureResource(image: cover.mask(for: 1), options: .init(semantic: .raw))
+        let wetlandMask = try TextureResource(image: cover.mask(for: 3), options: .init(semantic: .raw))
         let lakeWaves = try TextureResource.load(contentsOf: asset("lake-waves", "png", subdirectory: "Karelia"),
                                                  options: .init(semantic: .raw, mipmapsMode: .none))
         let plantShader = CustomMaterial.SurfaceShader(named: "kareliaPlantSurface", in: library)
@@ -183,6 +185,19 @@ private final class KareliaController: ObservableObject {
         stone.color = .init(tint: stoneTint, texture: .init(stoneTexture))
         stone.faceCulling = .none
         stoneMaterial = stone
+        let rockShader = CustomMaterial.SurfaceShader(named: "kareliaRockSurface", in: library)
+        for prototype in KareliaDetailPlan.ShoreRock.Prototype.allCases {
+            let name = prototype.rawValue
+            let url = try asset(name, "usdc", subdirectory: "Karelia")
+            guard let model = try ModelEntity.loadModel(contentsOf: url).model else {
+                throw NSError(domain: "Missing rock geometry: \(name)", code: 1)
+            }
+            let diffuse = try TextureResource.load(contentsOf: asset(name, "jpg", subdirectory: "Karelia"),
+                                                   options: .init(semantic: .color))
+            var material = try CustomMaterial(surfaceShader: rockShader, lightingModel: .unlit)
+            material.baseColor = .init(tint: .white, texture: .init(diffuse))
+            shoreModels[prototype] = ModelComponent(mesh: model.mesh, materials: [material])
+        }
         terrainMaterials = try ["recent-display", "satellite-display", "candidate-overlay", "cover-map"].enumerated().map { index, name -> any RealityKit.Material in
             let texture = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
                                                    options: .init(semantic: .color))
@@ -192,7 +207,10 @@ private final class KareliaController: ObservableObject {
                 mat.baseColor = .init(tint: .white, texture: .init(texture))
                 mat.custom.texture = .init(groundTexture)
                 mat.roughness = .init(texture: .init(waterMask))
-                if index == 1 { mat.emissiveColor = .init(texture: .init(lakeWaves)) }
+                if index == 1 {
+                    mat.emissiveColor = .init(texture: .init(lakeWaves))
+                    mat.metallic = .init(texture: .init(wetlandMask))
+                }
                 mat.custom.value = [distance, 0, 0, 0]
                 return mat
             }
@@ -379,10 +397,50 @@ private final class KareliaController: ObservableObject {
         forestPlan = plan
     }
 
+    private func shoreEntities(plan: KareliaDetailPlan, cover: KareliaLandcover,
+                               field: KareliaHeightField) throws -> [ModelEntity] {
+        let rocks = plan.shoreRocks(in: cover)
+        var entities = [ModelEntity]()
+        for (prototype, batch) in Dictionary(grouping: rocks, by: \.prototype) {
+            guard let model = shoreModels[prototype] else { continue }
+            let instances = try LowLevelInstanceData(instanceCount: batch.count)
+            var bounds = BoundingBox.empty
+            instances.withMutableTransforms { transforms in
+                for (i, rock) in batch.enumerated() {
+                    let p = rock.position, size = rock.size / 100
+                    let base = SIMD3(p.x, field.elevation(east: p.x, south: p.y), p.y) / 100
+                    let y = base.y - size.y * rock.burial
+                    let c = cos(rock.yaw), s = sin(rock.yaw)
+                    // Tilt long shelves with the same DEM triangles that support the bank.
+                    func rise(_ dx: Float, _ dz: Float) -> Float {
+                        (field.elevation(east: p.x + dx, south: p.y + dz)
+                            - field.elevation(east: p.x - dx, south: p.y - dz)) / 100
+                    }
+                    let riseX = rise(c * rock.size.x / 2, -s * rock.size.x / 2)
+                    let riseZ = rise(s * rock.size.z / 2, c * rock.size.z / 2)
+                    transforms[i] = simd_float4x4(columns: (
+                        [c * size.x, riseX, -s * size.x, 0], [0, size.y, 0, 0],
+                        [s * size.z, riseZ, c * size.z, 0], [base.x, y, base.z, 1]))
+                    let x = 0.5 * (abs(c) * size.x + abs(s) * size.z)
+                    let z = 0.5 * (abs(s) * size.x + abs(c) * size.z)
+                    let dy = 0.5 * (abs(riseX) + abs(riseZ))
+                    bounds.formUnion(BoundingBox(min: [base.x - x, y - dy, base.z - z],
+                                                 max: [base.x + x, y + size.y + dy, base.z + z]))
+                }
+            }
+            let entity = ModelEntity()
+            entity.model = model
+            entity.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: instances, bounds: bounds))
+            entity.isEnabled = layerIndex < 2
+            entities.append(entity)
+        }
+        return entities
+    }
+
     private func rebuildDetails(plan: KareliaDetailPlan) throws {
         guard let field = heightField, let cover = landcover else { return }
         let points = plan.points(in: cover)
-        var created = [ModelEntity]()
+        var created = try shoreEntities(plan: plan, cover: cover, field: field)
         for kind in KareliaDetailPlan.Kind.allCases {
             var positions = [SIMD3<Float>](), texcoords = [SIMD2<Float>](), indices = [UInt32]()
             func triangle(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>,
@@ -556,6 +614,7 @@ private struct KareliaContentView: View {
                     Text("Спутниковые снимки Sentinel-2: 2025 и 2026; WorldCover: 2021; Copernicus DEM. Деревья созданы процедурно, а изменения леса являются предварительной оценкой.")
                     Text("Трава, кусты, камни и пни добавлены процедурно для визуализации. Пни не являются обнаруженными объектами или подтверждением вырубки. Рельеф использует данные модели поверхности с шагом 200 м.")
                     Text("Плотность растительности приблизительно основана на Meta/WRI CHMv2 (снимки разных лет, в основном 2010-е), CC BY 4.0, исходные снимки © Vantor: https://registry.opendata.aws/dataforgood-fb-forestsv2/. Это модель высоты крон, а не перепись деревьев; свежие изменения леса в исходных данных могут отсутствовать.")
+                    Text("Береговые скалы и валуны расставлены процедурно вдоль границы воды. Сканы Poly Haven (CC0): Coast Land Rocks 02, Boulder 01 и Namaqualand Boulder 05. Авторы — Rob Tuytel, Rico Cilliers, Jenelle van Heerden и Dario Barresi.")
                     Text("Модель пихты: Fir Tree 01, Rico Cilliers / Poly Haven, CC0. Размер и расположение деревьев сгенерированы для визуализации.")
                     ForEach(controller.manifest?.attribution ?? [], id: \.self) { Text($0).font(.caption) }
                     Button("Закрыть") { controller.showAttribution = false }
