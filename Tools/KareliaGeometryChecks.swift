@@ -1,5 +1,11 @@
 import Foundation
 
+private extension KareliaForestPlan {
+    func positions(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [SIMD2<Float>] {
+        trees(in: cover, density: density).map(\.position)
+    }
+}
+
 @main struct KareliaGeometryChecks {
     static func main() throws {
         let grid = try KareliaHeightField(extentMeters: 100, side: 2, heights: [10, 20, 30, 80])
@@ -58,6 +64,22 @@ import Foundation
         let edgePoints = edgePlan.positions(in: edgeCover)
         precondition(edgePoints.allSatisfy { edgeCover.value(east: $0.x, south: $0.y) == 2 })
         precondition(edgePoints == edgePlan.positions(in: edgeCover))
+        // Clearing and forest meet at x=0, with 50 m cover pixels.
+        let clearing = try KareliaLandcover(extentMeters: 400, width: 8, height: 8,
+            pixels: (0..<64).map { $0 % 8 < 4 ? 2 : 5 })
+        let stand = edgePlan.trees(in: clearing)
+        let young = stand.filter { $0.heightScale < 0.5 }
+        precondition(young.count > 10 && young.allSatisfy { (-24..<0).contains($0.position.x) })
+        let mature = stand.filter { $0.position.x < -50 }
+        precondition(Set(mature.map(\.heightScale)).count > 5 && Set(mature.map(\.widthScale)).count > 5)
+        let edgeDetails = KareliaDetailPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 1)
+            .points(in: clearing)
+        let shrubs = edgeDetails.filter { $0.kind == .shrub }
+        let fringe = shrubs.filter { (0..<20).contains($0.position.x) }
+        let interior = shrubs.filter { (65..<85).contains($0.position.x) }
+        precondition(fringe.count > max(10, 3 * interior.count))
+        let strips = Dictionary(grouping: fringe) { Int(floor($0.position.y / 12)) }
+        precondition(strips.values.contains { $0.count >= 4 } && strips.count < 21)
         // Canopy is a historical density hint, never a replacement for land cover.
         let fullForest = try KareliaLandcover(extentMeters: 400, width: 2, height: 2, pixels: [2, 2, 2, 2])
         let highDensity = try KareliaCanopyDensity(extentMeters: 400, width: 2, height: 2, pixels: [100, 100, 100, 100])

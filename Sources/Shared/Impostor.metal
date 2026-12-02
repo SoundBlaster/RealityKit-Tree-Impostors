@@ -156,7 +156,12 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     float centerHeight = float(metadata.read(uint2(0, 1)).b) * scale;
     // Positive scale: perspective camera position; negative: orthographic
     // direction toward the viewer. Absolute w is the baked orthographic size.
-    float3 vector = camera.w < 0.0 ? camera.xyz : camera.xyz - origin - float3(0, centerHeight, 0);
+    // Face the camera in the unscaled tree's coordinate system. Reapply the
+    // per-instance dimensions around the trunk base after constructing the card.
+    float3 instanceScale = max(float3(length(modelToWorld[0].xyz), length(modelToWorld[1].xyz),
+                                      length(modelToWorld[2].xyz)), float3(1e-5));
+    float3 vector = camera.w < 0.0 ? camera.xyz / instanceScale :
+        (camera.xyz - origin) / instanceScale - float3(0, centerHeight, 0);
     float3 dir = normalize(vector);
     float3 right = cross(float3(0, 1, 0), dir);
     if (dot(right, right) < 1e-8) right = float3(1, 0, 0);
@@ -184,7 +189,7 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     left -= 1.0 / tileSize; rightEdge += 1.0 / tileSize;
     float x = (corner == 0 || corner == 3) ? left : rightEdge;
     float y = corner < 2 ? y0 : y1;
-    float3 target = origin + (right * x + up * y) * scale;
+    float3 target = origin + (right * x + up * y) * scale * instanceScale;
     params.geometry().set_world_position_offset(target - params.geometry().world_position());
     params.geometry().set_uv0(float2(x, y));
     params.geometry().set_color(float4(encoded, 0, 1));

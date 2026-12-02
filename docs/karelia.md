@@ -143,6 +143,12 @@ Trees remain excluded from non-forest classes, including water and possible
 forest-loss cells. This visual approximation does not change the raster, area
 legend, satellite imagery, or the accuracy of the source boundaries.
 
+Along a mapped forest/clearing boundary, a fixed pattern of thickets and
+gaps spans up to 24 m on either side. The forest side contains groups of
+smaller firs among mature trees of varying height and crown width. Shrubs
+follow the same patches onto the clearing and become sparse toward its
+interior. Tree sizes and undergrowth are illustrative.
+
 At close range the normal imagery layers receive an illustrative generated moss
 and forest-floor texture, and a bounded, world-anchored scatter adds grass,
 shrubs and stones on terrestrial classes. Stumps appear only on the two

@@ -324,13 +324,17 @@ private final class KareliaController: ObservableObject {
 
     private func rebuildTrees(plan: KareliaForestPlan) throws {
         guard let field = heightField, let cover = landcover, let trees, let model = trees.model else { return }
-        let points = plan.positions(in: cover, density: canopyDensity)
-        treeCount = points.count
-        guard !points.isEmpty else { forestPlan = plan; trees.isEnabled = false; return }
-        let data = try LowLevelInstanceData(instanceCount: points.count)
+        let instances = plan.trees(in: cover, density: canopyDensity)
+        treeCount = instances.count
+        guard !instances.isEmpty else { forestPlan = plan; trees.isEnabled = false; return }
+        let data = try LowLevelInstanceData(instanceCount: instances.count)
         data.withMutableTransforms { transforms in
-            for (index, point) in points.enumerated() {
+            for (index, instance) in instances.enumerated() {
+                let point = instance.position
                 var matrix = matrix_identity_float4x4
+                matrix.columns.0.x = instance.widthScale
+                matrix.columns.1.y = instance.heightScale
+                matrix.columns.2.z = instance.widthScale
                 matrix.columns.3 = [point.x / 100, field.elevation(east: point.x, south: point.y) / 100,
                                     point.y / 100, 1]
                 transforms[index] = matrix

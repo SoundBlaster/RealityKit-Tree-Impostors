@@ -74,6 +74,26 @@ struct KareliaLandcover {
         return threshold < probability
     }
 
+    /// Influence of the nearest forest/open boundary over a nominal 24 m band.
+    func fringe(east: Float, south: Float, category: UInt8) -> Float {
+        guard category == 2 || (4...6).contains(category) else { return 0 }
+        let tileX = extentMeters / Float(width), tileZ = extentMeters / Float(height)
+        let radius = min(24, tileX, tileZ)
+        let x = east + extentMeters / 2, z = south + extentMeters / 2
+        let col = Int(floor(x / tileX)), row = Int(floor(z / tileZ))
+        var nearestSquared = radius * radius
+        for r in max(0, row - 1)...min(height - 1, row + 1) {
+            for c in max(0, col - 1)...min(width - 1, col + 1) {
+                let neighbor = pixels[r * width + c]
+                guard category == 2 ? (4...6).contains(neighbor) : neighbor == 2 else { continue }
+                let dx = max(0, Float(c) * tileX - x, x - Float(c + 1) * tileX)
+                let dz = max(0, Float(r) * tileZ - z, z - Float(r + 1) * tileZ)
+                nearestSquared = min(nearestSquared, dx * dx + dz * dz)
+            }
+        }
+        return 1 - sqrt(nearestSquared) / radius
+    }
+
     /// Percentages of the complete equal-area raster, including unknown cells.
     func areaPercentages() -> [Double] {
         var counts = [Int](repeating: 0, count: 7)
@@ -119,6 +139,25 @@ struct KareliaCanopyDensity {
     }
 }
 
+private func scatterRandom(_ x: Int, _ z: Int, _ salt: UInt64) -> Float {
+    var h = UInt64(bitPattern: Int64(x)) &* 0x9E3779B97F4A7C15
+        ^ UInt64(bitPattern: Int64(z)) &* 0xBF58476D1CE4E5B9 ^ salt
+    h = (h ^ (h >> 30)) &* 0xBF58476D1CE4E5B9
+    h = (h ^ (h >> 27)) &* 0x94D049BB133111EB
+    return Float((h ^ (h >> 31)) >> 40) / Float(1 << 24)
+}
+
+// The same patch field controls saplings and shrubs on either side of the edge.
+private func thicket(_ east: Float, _ south: Float) -> Float {
+    let x = east / 20, z = south / 20
+    let i = Int(floor(x)), j = Int(floor(z))
+    func smooth(_ t: Float) -> Float { t * t * (3 - 2 * t) }
+    let u = smooth(x - Float(i)), v = smooth(z - Float(j))
+    let north = (1 - u) * scatterRandom(i, j, 41) + u * scatterRandom(i + 1, j, 41)
+    let south = (1 - u) * scatterRandom(i, j + 1, 41) + u * scatterRandom(i + 1, j + 1, 41)
+    return smooth(min(1, max(0, ((1 - v) * north + v * south - 0.30) / 0.37)))
+}
+
 /// Bounded, world-anchored sampling of forest cover at the current view scale.
 /// At broad scales the satellite texture supplies the forest backdrop; individual
 /// tree positions are illustrative samples, not remotely sensed observations.
@@ -148,25 +187,33 @@ struct KareliaForestPlan: Equatable {
         minX = x.0; maxX = x.1; minZ = z.0; maxZ = z.1
     }
 
-    func positions(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [SIMD2<Float>] {
+    struct Tree: Equatable {
+        let position: SIMD2<Float>
+        let heightScale: Float
+        let widthScale: Float
+    }
+
+    func trees(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [Tree] {
         guard minX <= maxX, minZ <= maxZ else { return [] }
-        var result = [SIMD2<Float>]()
+        var result = [Tree]()
         result.reserveCapacity((maxX - minX + 1) * (maxZ - minZ + 1))
-        func random(_ x: Int, _ z: Int, _ salt: UInt64) -> Float {
-            var h = UInt64(bitPattern: Int64(x)) &* 0x9E3779B97F4A7C15
-                ^ UInt64(bitPattern: Int64(z)) &* 0xBF58476D1CE4E5B9 ^ salt
-            h = (h ^ (h >> 30)) &* 0xBF58476D1CE4E5B9
-            h = (h ^ (h >> 27)) &* 0x94D049BB133111EB
-            return Float((h ^ (h >> 31)) >> 40) / Float(1 << 24)
-        }
         for z in minZ...maxZ {
             for x in minX...maxX {
-                let east = (Float(x) + 0.1 + 0.8 * random(x, z, 1)) * spacingMeters
-                let south = (Float(z) + 0.1 + 0.8 * random(x, z, 2)) * spacingMeters
-                if cover.supportsTree(east: east, south: south, threshold: random(x, z, 3)),
-                   random(x, z, 4) < (density?.probability(east: east, south: south) ?? 1) {
-                    result.append(SIMD2(east, south))
+                let east = (Float(x) + 0.1 + 0.8 * scatterRandom(x, z, 1)) * spacingMeters
+                let south = (Float(z) + 0.1 + 0.8 * scatterRandom(x, z, 2)) * spacingMeters
+                guard cover.value(east: east, south: south) == 2,
+                      scatterRandom(x, z, 4) < (density?.probability(east: east, south: south) ?? 1)
+                else { continue }
+                let edge = cover.fringe(east: east, south: south, category: 2)
+                let size = scatterRandom(x, z, 5)
+                let young = edge > 0 && scatterRandom(x, z, 6) < edge * thicket(east, south)
+                if !young {
+                    guard cover.supportsTree(east: east, south: south, threshold: scatterRandom(x, z, 3)),
+                          scatterRandom(x, z, 7) >= edge * 0.72 else { continue }
                 }
+                let height = young ? 0.17 + 0.31 * size : 0.67 + 0.64 * size
+                let width = height * (0.79 + 0.45 * scatterRandom(x, z, 8))
+                result.append(Tree(position: [east, south], heightScale: height, widthScale: width))
             }
         }
         return result
@@ -190,29 +237,28 @@ struct KareliaDetailPlan: Equatable {
 
     func points(in cover: KareliaLandcover) -> [Point] {
         guard visible else { return [] }
-        let spacing: Float = 6
+        let spacing: Float = 3
         let centerX = Float(gridX) * 24 + 12, centerZ = Float(gridZ) * 24 + 12
         let firstX = Int(floor((centerX - 120) / spacing)), lastX = Int(ceil((centerX + 120) / spacing))
         let firstZ = Int(floor((centerZ - 120) / spacing)), lastZ = Int(ceil((centerZ + 120) / spacing))
-        func random(_ x: Int, _ z: Int, _ salt: UInt64) -> Float {
-            var h = UInt64(bitPattern: Int64(x)) &* 0x9E3779B97F4A7C15
-                ^ UInt64(bitPattern: Int64(z)) &* 0xBF58476D1CE4E5B9 ^ salt
-            h = (h ^ (h >> 30)) &* 0xBF58476D1CE4E5B9
-            h = (h ^ (h >> 27)) &* 0x94D049BB133111EB
-            return Float((h ^ (h >> 31)) >> 40) / Float(1 << 24)
-        }
         var result = [Point]()
         for z in firstZ...lastZ {
             for x in firstX...lastX {
-                let east = (Float(x) + random(x, z, 101)) * spacing
-                let south = (Float(z) + random(x, z, 102)) * spacing
+                let east = (Float(x) + scatterRandom(x, z, 101)) * spacing
+                let south = (Float(z) + scatterRandom(x, z, 102)) * spacing
                 guard abs(east) < extentMeters / 2, abs(south) < extentMeters / 2 else { continue }
                 let category = cover.value(east: east, south: south)
                 guard [2, 3, 4, 5, 6].contains(category) else { continue }
-                let pick = random(x, z, 103)
+                // Sample densely inside thickets while keeping broad gaps in the same clearing.
+                let edge = cover.fringe(east: east, south: south, category: category)
+                let patch = thicket(east, south)
+                let undergrowth = edge * patch
+                let occupancy: Float = 0.09 + 0.15 * patch + 0.72 * undergrowth
+                guard scatterRandom(x, z, 105) < occupancy else { continue }
+                let pick = scatterRandom(x, z, 103)
                 let kind: Kind = (category == 5 || category == 6) && pick < 0.06 ? .stump
-                    : pick < 0.12 ? .stone : pick < 0.35 ? .shrub : .grass
-                result.append(Point(position: [east, south], kind: kind, variant: random(x, z, 104)))
+                    : pick < 0.12 ? .stone : pick < 0.18 + 0.65 * undergrowth ? .shrub : .grass
+                result.append(Point(position: [east, south], kind: kind, variant: scatterRandom(x, z, 104)))
             }
         }
         return result
