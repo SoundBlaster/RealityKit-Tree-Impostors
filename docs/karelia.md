@@ -5,6 +5,18 @@ The pilot area is a 100,000 × 100,000 m square centred at **63.631949° N,
 projected CRS is intentional: longitude and latitude degrees do not have the
 same physical length. The generated manifest records the actual bounds.
 
+## Free camera
+
+Choose **К берегу** to start above the lakeshore, or **К деревьям** for a low
+forest view. Drag on the scene to look around. Hold **W / ↑** to fly along the
+view direction, including pitch. **S / ↓** flies back along the same axis.
+**A / ←** and **D / →** strafe horizontally. **Q / E** lower and raise the
+camera vertically. Hold **Shift** for 4× speed. Travel speed scales with height
+above ground and the camera stays at least 1.7 m above the active terrain mesh.
+
+On iPhone or iPad, drag with one finger to look and tap the on-screen arrows to
+move in the same camera-relative directions. **Обзор** returns to the full map.
+
 ## Evidence and limits
 
 - Copernicus Sentinel-2 L2A scenes from 28 August 2026 (with 29 August S2A

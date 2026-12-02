@@ -1,0 +1,227 @@
+import SwiftUI
+import RealityKit
+
+private extension FlightKey {
+    #if os(macOS)
+    init?(event: NSEvent) {
+        // Physical positions keep WASD usable with the Russian keyboard layout.
+        switch event.keyCode {
+        case 13: self = .w
+        case 0: self = .a
+        case 1: self = .s
+        case 2: self = .d
+        case 126: self = .up
+        case 123: self = .left
+        case 125: self = .down
+        case 124: self = .right
+        case 12: self = .q
+        case 14: self = .e
+        default: return nil
+        }
+    }
+    #else
+    init?(key: UIKey) {
+        switch key.keyCode {
+        case .keyboardW: self = .w
+        case .keyboardA: self = .a
+        case .keyboardS: self = .s
+        case .keyboardD: self = .d
+        case .keyboardUpArrow: self = .up
+        case .keyboardLeftArrow: self = .left
+        case .keyboardDownArrow: self = .down
+        case .keyboardRightArrow: self = .right
+        case .keyboardQ: self = .q
+        case .keyboardE: self = .e
+        default: return nil
+        }
+    }
+    #endif
+}
+
+@MainActor
+final class KareliaFlightInput {
+    private let move: (SIMD3<Float>, Float) -> Void
+    private var keys = Set<FlightKey>()
+    private var timer: Timer?
+    private var lastTick = TimeInterval.zero
+    fileprivate var fast = false
+
+    init(move: @escaping (SIMD3<Float>, Float) -> Void) { self.move = move }
+
+    fileprivate func press(_ key: FlightKey) {
+        guard !keys.contains(key) else { return }
+        tick()
+        keys.insert(key)
+        if timer == nil {
+            let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.tick() }
+            }
+            self.timer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    fileprivate func release(_ key: FlightKey) {
+        guard keys.contains(key) else { return }
+        tick()
+        keys.remove(key)
+        if keys.isEmpty { stop() }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        keys.removeAll()
+        fast = false
+    }
+
+    private func tick() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = Float(max(0, min(now - lastTick, 0.1)))
+        lastTick = now
+        let axes = FlightKey.axes(for: keys)
+        if axes != .zero && elapsed > 0 { move(axes, elapsed * (fast ? 4 : 1)) }
+    }
+}
+
+#if os(macOS)
+struct KareliaRealityView: NSViewRepresentable {
+    let view: ARView
+    let keyboard: KareliaFlightInput
+    let look: (CGSize) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> ARView { context.coordinator.install(); return view }
+    func updateNSView(_ view: ARView, context: Context) {}
+    static func dismantleNSView(_ view: ARView, coordinator: Coordinator) { coordinator.remove() }
+
+    @MainActor final class Coordinator: NSObject {
+        let viewport: KareliaRealityView
+        private var monitor: Any?
+        private lazy var drag = NSPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+
+        init(_ viewport: KareliaRealityView) { self.viewport = viewport }
+
+        func install() {
+            viewport.view.addGestureRecognizer(drag)
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event)
+            }
+            NotificationCenter.default.addObserver(self, selector: #selector(lostFocus(_:)),
+                name: NSWindow.didResignKeyNotification, object: nil)
+        }
+
+        func remove() {
+            viewport.keyboard.stop()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            viewport.view.removeGestureRecognizer(drag)
+            NotificationCenter.default.removeObserver(self)
+        }
+
+        private func handle(_ event: NSEvent) -> NSEvent? {
+            guard let window = viewport.view.window, window.isKeyWindow, event.window === window,
+                  window.attachedSheet == nil, !(window.firstResponder is NSTextView) else { return event }
+            let input = viewport.keyboard
+            if !event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+                input.stop()
+                return event
+            }
+            input.fast = event.modifierFlags.contains(.shift)
+            guard event.type != .flagsChanged, let key = FlightKey(event: event) else { return event }
+            if event.type == .keyDown { input.press(key) } else { input.release(key) }
+            return nil
+        }
+
+        @objc private func lostFocus(_ note: Notification) {
+            if note.object as? NSWindow === viewport.view.window { viewport.keyboard.stop() }
+        }
+
+        @objc private func pan(_ gesture: NSPanGestureRecognizer) {
+            let delta = gesture.translation(in: nil)
+            gesture.setTranslation(.zero, in: nil)
+            if delta != .zero { viewport.look(CGSize(width: delta.x, height: -delta.y)) }
+        }
+    }
+}
+#else
+final class KareliaKeyboardView: ARView {
+    var flightInput: KareliaFlightInput?
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { becomeFirstResponder() } else { flightInput?.stop() }
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { flightInput?.stop() }
+        return resigned
+    }
+
+    private func unhandled(_ presses: Set<UIPress>, down: Bool) -> Set<UIPress> {
+        guard let input = flightInput else { return presses }
+        return presses.filter { press in
+            guard let key = press.key else { return true }
+            if !key.modifierFlags.intersection([.command, .alternate, .control]).isEmpty {
+                input.stop()
+                return true
+            }
+            guard let flightKey = FlightKey(key: key) else { return true }
+            input.fast = key.modifierFlags.contains(.shift)
+            if down { input.press(flightKey) } else { input.release(flightKey) }
+            return false
+        }
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = unhandled(presses, down: true)
+        if !rest.isEmpty { super.pressesBegan(rest, with: event) }
+    }
+
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let rest = unhandled(presses, down: false)
+        if !rest.isEmpty { super.pressesEnded(rest, with: event) }
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        flightInput?.stop()
+        super.pressesCancelled(presses, with: event)
+    }
+}
+
+struct KareliaRealityView: UIViewRepresentable {
+    let view: ARView
+    let keyboard: KareliaFlightInput
+    let look: (CGSize) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> ARView {
+        (view as? KareliaKeyboardView)?.flightInput = keyboard
+        view.addGestureRecognizer(context.coordinator.drag)
+        return view
+    }
+    func updateUIView(_ view: ARView, context: Context) {}
+    static func dismantleUIView(_ view: ARView, coordinator: Coordinator) {
+        coordinator.viewport.keyboard.stop()
+        view.removeGestureRecognizer(coordinator.drag)
+        (view as? KareliaKeyboardView)?.flightInput = nil
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        let viewport: KareliaRealityView
+        lazy var drag = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+
+        init(_ viewport: KareliaRealityView) { self.viewport = viewport }
+
+        @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+            let view = viewport.view
+            if gesture.state == .began { view.becomeFirstResponder() }
+            let delta = gesture.translation(in: view)
+            gesture.setTranslation(.zero, in: view)
+            if delta != .zero { viewport.look(CGSize(width: delta.x, height: delta.y)) }
+        }
+    }
+}
+#endif

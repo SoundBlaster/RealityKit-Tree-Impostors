@@ -94,6 +94,10 @@ private final class KareliaController: ObservableObject {
     var targetSouth: Float = 0
     var distance: Float = 1600 // RealityKit units; one unit represents 100 m.
     var angle: Float = .pi / 4
+    private var flight: KareliaFlightCamera?
+    lazy var keyboard = KareliaFlightInput { [weak self] axes, seconds in
+        self?.fly(axes, seconds: seconds)
+    }
     var forestPlan: KareliaForestPlan?
     var renderedTrees = [KareliaForestPlan.Tree]()
     var shadowStamp: KareliaShadowStamp?
@@ -107,7 +111,7 @@ private final class KareliaController: ObservableObject {
         #if os(macOS)
         view = ARView(frame: .zero)
         #else
-        view = ARView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
+        view = KareliaKeyboardView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
         #endif
         do { try setup() } catch { status = "Ошибка загрузки: \(error)" }
     }
@@ -361,6 +365,7 @@ private final class KareliaController: ObservableObject {
     }
 
     func goToShore() {
+        resetFlight()
         targetEast = shoreFocus.x
         targetSouth = shoreFocus.y
         angle = .pi / 4
@@ -423,8 +428,16 @@ private final class KareliaController: ObservableObject {
         updateTerrainMaterial()
     }
 
-    func zoom(_ factor: Float) { distance = max(0.15, min(2400, distance * factor)); updateCamera() }
+    func zoom(_ factor: Float) {
+        if flight != nil {
+            flight?.advance(input: [0, 0, 1], meters: distance * 100 * (1 - factor))
+        } else {
+            distance = max(0.15, min(2400, distance * factor))
+        }
+        updateCamera()
+    }
     func nearTrees() {
+        resetFlight()
         if let cover = landcover, cover.value(east: targetEast, south: targetSouth) != 2 {
             search: for radius in stride(from: Float(100), through: 2000, by: 100) {
                 for direction in 0..<24 {
@@ -442,9 +455,14 @@ private final class KareliaController: ObservableObject {
         distance = 0.25
         updateCamera()
     }
-    func rotate() { angle += .pi / 4; updateCamera() }
+    func rotate() {
+        if flight != nil { flight?.turn(yaw: .pi / 4, pitch: 0) }
+        else { angle += .pi / 4 }
+        updateCamera()
+    }
     func nextCandidate() {
         guard !candidates.isEmpty, let manifest else { return }
+        resetFlight()
         candidateIndex = (candidateIndex + 1) % candidates.count
         let candidate = candidates[candidateIndex]
         targetEast = (candidate.x / Float(manifest.shape[1]) - 0.5) * manifest.extentM
@@ -456,26 +474,83 @@ private final class KareliaController: ObservableObject {
         setLayer(2)
         updateCamera()
     }
-    func pan(east: Float, south: Float) {
-        let step = max(250, distance * 40)
-        targetEast = max(-49_000, min(49_000, targetEast + east * step))
-        targetSouth = max(-49_000, min(49_000, targetSouth + south * step))
+    private func resetFlight() {
+        keyboard.stop()
+        flight = nil
+    }
+
+    func overview() {
+        resetFlight()
+        targetEast = 0
+        targetSouth = 0
+        distance = 1600
         updateCamera()
     }
-    func overview() { targetEast = 0; targetSouth = 0; distance = 1600; updateCamera() }
+
+    private func beginFlight() {
+        guard flight == nil, heightField != nil else { return }
+        let pose = camera.transformMatrix(relativeTo: nil)
+        let eye = pose.columns.3
+        let back = pose.columns.2
+        flight = KareliaFlightCamera(eye: SIMD3(eye.x, eye.y, eye.z) * 100,
+                                     direction: -SIMD3(back.x, back.y, back.z))
+    }
+
+    func look(delta: CGSize) {
+        beginFlight()
+        flight?.turn(yaw: Float(delta.width) * 0.005, pitch: -Float(delta.height) * 0.005)
+        updateCamera()
+    }
+
+    func fly(_ input: SIMD3<Float>, seconds: Float = 0.25) {
+        beginFlight()
+        guard let eye = flight?.eye, let field = heightField else { return }
+        let clearance = eye.y - field.elevation(east: eye.x, south: eye.z)
+        let speed = min(24_000, max(8, clearance * 0.8))
+        flight?.advance(input: input, meters: speed * seconds)
+        updateCamera()
+    }
 
     private func updateCamera() {
+        guard let base = heightField else { return }
+        if let flight {
+            // Stream around the visible ground. Near the horizon keep detail within reach of the eye.
+            let eye = flight.eye
+            let clearance = max(1.7, eye.y - base.elevation(east: eye.x, south: eye.z))
+            distance = min(2400, max(0.15, clearance / 80))
+            let ahead = clearance / max(0.5, -flight.forward.y)
+            let focus = eye + flight.forward * ahead
+            let half = base.extentMeters / 2
+            targetEast = max(-half, min(half, focus.x))
+            targetSouth = max(-half, min(half, focus.z))
+        }
         do { try updateShoreResolution() } catch { status = "Ошибка рельефа: \(error)"; return }
         guard let field = heightField else { return }
         let height = field.elevation(east: targetEast, south: targetSouth) / 100
         let local = field.inset?.elevation(east: targetEast, south: targetSouth) != nil
-        elevationLabel = String(format: "Высота поверхности ≈ %.0f м · сетка %@", height * 100, local ? "2 м" : "200 м")
-        let target = SIMD3<Float>(targetEast / 100, height, targetSouth / 100)
-        let position = target + SIMD3<Float>(sin(angle) * distance * 0.78, distance * 0.8,
+        let label = String(format: "Высота поверхности ≈ %.0f м · сетка %@", height * 100, local ? "2 м" : "200 м")
+        if elevationLabel != label { elevationLabel = label }
+        let position: SIMD3<Float>
+        let focus = SIMD2(targetEast, targetSouth)
+        var forestCenter = focus
+        var forestDistance = distance
+        if var pose = flight {
+            pose.clearGround(at: field.elevation(east: pose.eye.x, south: pose.eye.z))
+            flight = pose
+            position = pose.eye / 100
+            camera.look(at: position + pose.forward, from: position, relativeTo: nil)
+            // Reuse the instance buffer while flying within the same patch and scale band.
+            forestDistance = distance <= 3 ? 3 : exp2(ceil(log2(distance) * 2) / 2)
+            let step = max(120, forestDistance * 32)
+            forestCenter = (focus / step).rounded(.toNearestOrAwayFromZero) * step
+        } else {
+            let target = SIMD3<Float>(targetEast / 100, height, targetSouth / 100)
+            position = target + SIMD3<Float>(sin(angle) * distance * 0.78, distance * 0.8,
                                              cos(angle) * distance * 0.78)
-        camera.look(at: target, from: position, relativeTo: nil)
-        let plan = KareliaForestPlan(extentMeters: field.extentMeters, centerEast: targetEast,
-                                     centerSouth: targetSouth, distance: distance)
+            camera.look(at: target, from: position, relativeTo: nil)
+        }
+        let plan = KareliaForestPlan(extentMeters: field.extentMeters, centerEast: forestCenter.x,
+                                     centerSouth: forestCenter.y, distance: forestDistance)
         let forestChanged = plan != forestPlan
         if forestChanged {
             do { try rebuildTrees(plan: plan) } catch { status = "Ошибка леса: \(error)"; return }
@@ -505,7 +580,8 @@ private final class KareliaController: ObservableObject {
             treeMaterial = material
         }
         guard let manifest else { return }
-        status = "100 × 100 км · \(manifest.pixelSizeM) м/пиксель · изменения: 2025–2026"
+        let ready = "100 × 100 км · \(manifest.pixelSizeM) м/пиксель · изменения: 2025–2026"
+        if status != ready { status = ready }
     }
 
     private func rebuildTrees(plan: KareliaForestPlan) throws {
@@ -652,20 +728,6 @@ private final class KareliaController: ObservableObject {
     }
 }
 
-#if os(macOS)
-private struct KareliaRealityView: NSViewRepresentable {
-    let view: ARView
-    func makeNSView(context: Context) -> ARView { view }
-    func updateNSView(_ view: ARView, context: Context) {}
-}
-#else
-private struct KareliaRealityView: UIViewRepresentable {
-    let view: ARView
-    func makeUIView(context: Context) -> ARView { view }
-    func updateUIView(_ view: ARView, context: Context) {}
-}
-#endif
-
 private struct LandcoverLegend: View {
     let percentages: [Double]
     let changesOnly: Bool
@@ -697,10 +759,19 @@ private struct LandcoverLegend: View {
 }
 
 private struct KareliaContentView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller = KareliaController()
     var body: some View {
         VStack(spacing: 8) {
-            KareliaRealityView(view: controller.view).frame(maxWidth: .infinity, maxHeight: .infinity)
+            KareliaRealityView(view: controller.view, keyboard: controller.keyboard, look: controller.look)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            #if os(macOS)
+            Text("WASD или стрелки — полёт · тяните мышью для обзора · Q/E — вниз/вверх · Shift — быстрее")
+                .font(.caption).foregroundStyle(.secondary)
+            #else
+            Text("Проведите по сцене для обзора · стрелки — полёт")
+                .font(.caption).foregroundStyle(.secondary)
+            #endif
             Text(controller.status).font(.caption)
             Text(controller.elevationLabel).font(.caption).foregroundStyle(.secondary)
             Text(controller.layerIndex == 0
@@ -730,10 +801,10 @@ private struct KareliaContentView: View {
                 Button("К берегу") { controller.goToShore() }
                 Toggle("Рельеф 2 м", isOn: Binding(get: { controller.fineReliefEnabled }, set: controller.setFineRelief))
                     .toggleStyle(.button)
-                Button("←") { controller.pan(east: -1, south: 0) }
-                Button("↑") { controller.pan(east: 0, south: -1) }
-                Button("↓") { controller.pan(east: 0, south: 1) }
-                Button("→") { controller.pan(east: 1, south: 0) }
+                Button("←") { controller.fly([-1, 0, 0]) }
+                Button("↑") { controller.fly([0, 0, 1]) }
+                Button("↓") { controller.fly([0, 0, -1]) }
+                Button("→") { controller.fly([1, 0, 0]) }
             }.buttonStyle(.bordered)
             Picker("Слой", selection: Binding(get: { controller.layerIndex }, set: { controller.setLayer($0) })) {
                 Text("Ноябрь").tag(0)
@@ -750,6 +821,12 @@ private struct KareliaContentView: View {
                 }
                 Button("Источники") { controller.showAttribution = true }
             }.padding(.bottom, 4)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { controller.keyboard.stop() }
+        }
+        .onChange(of: controller.showAttribution) { _, shown in
+            if shown { controller.keyboard.stop() }
         }
         .sheet(isPresented: $controller.showAttribution) {
             ScrollView {

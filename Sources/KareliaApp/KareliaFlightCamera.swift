@@ -1,0 +1,49 @@
+import Foundation
+import simd
+
+/// Eye position in terrain metres (+X east, +Y up, +Z south).
+struct KareliaFlightCamera {
+    private(set) var eye: SIMD3<Float>
+    private var yaw: Float
+    private var pitch: Float
+    private static let pitchLimit = Float.pi * 89 / 180
+
+    init(eye: SIMD3<Float>, direction: SIMD3<Float>) {
+        self.eye = eye
+        yaw = atan2(direction.x, -direction.z)
+        pitch = atan2(direction.y, hypot(direction.x, direction.z))
+        turn(yaw: 0, pitch: 0)
+    }
+
+    var forward: SIMD3<Float> {
+        [sin(yaw) * cos(pitch), sin(pitch), -cos(yaw) * cos(pitch)]
+    }
+
+    mutating func turn(yaw deltaYaw: Float, pitch deltaPitch: Float) {
+        yaw = (yaw + deltaYaw).remainder(dividingBy: 2 * .pi)
+        pitch = min(Self.pitchLimit, max(-Self.pitchLimit, pitch + deltaPitch))
+    }
+
+    /// Input axes are strafe right, lift vertically and travel along the view ray.
+    mutating func advance(input: SIMD3<Float>, meters: Float) {
+        let right = SIMD3<Float>(cos(yaw), 0, sin(yaw))
+        let movement = right * input.x + SIMD3(0, input.y, 0) + forward * input.z
+        eye += movement / max(1, simd_length(movement)) * meters
+    }
+
+    mutating func clearGround(at elevation: Float) {
+        eye.y = max(eye.y, elevation + 1.7)
+    }
+}
+
+enum FlightKey: Hashable {
+    case w, a, s, d, up, left, down, right, q, e
+
+    static func axes(for keys: Set<Self>) -> SIMD3<Float> {
+        func held(_ first: FlightKey, _ alias: FlightKey? = nil) -> Float {
+            (keys.contains(first) || alias.map(keys.contains) == true) ? 1 : 0
+        }
+        return SIMD3(held(.d, .right) - held(.a, .left),
+                     held(.e) - held(.q), held(.w, .up) - held(.s, .down))
+    }
+}

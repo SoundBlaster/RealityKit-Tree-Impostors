@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import simd
 
 private extension KareliaForestPlan {
     func positions(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [SIMD2<Float>] {
@@ -8,7 +9,41 @@ private extension KareliaForestPlan {
 }
 
 @main struct KareliaGeometryChecks {
+    static func checkFreeCamera() {
+        precondition(FlightKey.axes(for: [.w]) == FlightKey.axes(for: [.up]))
+        precondition(FlightKey.axes(for: [.s]) == -FlightKey.axes(for: [.up]))
+        precondition(FlightKey.axes(for: [.down, .s]) == [0, 0, -1])
+        precondition(FlightKey.axes(for: [.w, .up, .left]) == [-1, 0, 1])
+        precondition(FlightKey.axes(for: [.s, .up, .left, .d]) == .zero)
+        precondition(FlightKey.axes(for: []) == .zero)
+        let origin = SIMD3<Float>(10, 80, 30)
+        let aim = SIMD3<Float>(1, -1, 0)
+        var camera = KareliaFlightCamera(eye: origin, direction: aim)
+        precondition(simd_distance(camera.forward, simd_normalize(aim)) < 0.0001)
+        let forward: SIMD3<Float> = [0, 0, 1]
+        camera.advance(input: forward, meters: 10)
+        precondition(simd_distance(camera.eye, origin + simd_normalize(aim) * 10) < 0.001)
+        camera.advance(input: -forward, meters: 10)
+        precondition(simd_distance(camera.eye, origin) < 0.001)
+        camera.advance(input: [1, 0, 0], meters: 4)
+        precondition(simd_distance(camera.eye, origin + [0, 0, 4]) < 0.001)
+        let beforeLook = camera.eye
+        camera.turn(yaw: -.pi / 2, pitch: .pi / 4)
+        precondition(camera.eye == beforeLook && simd_distance(camera.forward, [0, 0, -1]) < 0.0001)
+        var stepped = camera
+        camera.advance(input: [1, 0, 1], meters: 12)
+        for _ in 0..<60 { stepped.advance(input: [1, 0, 1], meters: 0.2) }
+        precondition(abs(simd_distance(camera.eye, beforeLook) - 12) < 0.001)
+        precondition(simd_distance(stepped.eye, camera.eye) < 0.001)
+        camera.turn(yaw: 0, pitch: -.pi)
+        camera.advance(input: forward, meters: 200)
+        camera.clearGround(at: 65)
+        precondition(abs(camera.eye.y - 66.7) < 0.001 && camera.forward.y > -1)
+        print("Free camera: pitched forward/reverse, strafe, yaw, diagonal speed, time step and terrain clearance passed")
+    }
+
     static func main() throws {
+        checkFreeCamera()
         let grid = try KareliaHeightField(extentMeters: 100, side: 2, heights: [10, 20, 30, 80])
         precondition(abs(grid.elevation(east: -50, south: -50) - 10) < 0.0001)
         precondition(abs(grid.elevation(east: 50, south: 50) - 80) < 0.0001)
