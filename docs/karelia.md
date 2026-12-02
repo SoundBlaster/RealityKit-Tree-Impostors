@@ -14,6 +14,13 @@ view direction, including pitch. **S / ↓** flies back along the same axis.
 camera vertically. Hold **Shift** for 4× speed. Travel speed scales with height
 above ground and the camera stays at least 1.7 m above the active terrain mesh.
 
+Keyboard movement follows the RealityKit frame callback. During movement and
+mouse or touch look, the summer lake holds the nearest baked wave frame for
+each active band. Reflections still respond to the viewing angle. The wave
+clock resumes after 0.2 s at rest. A background worker prepares tree instances,
+ground details and shadow masks. While travelling, the renderer reuses the
+previous world-aligned shadow mask within its footprint.
+
 On iPhone or iPad, drag with one finger to look and tap the on-screen arrows to
 move in the same camera-relative directions. **Обзор** returns to the full map.
 
@@ -149,8 +156,12 @@ than restricting trees to one fixed kilometre. It caps each sampling plan at
 scales, the satellite texture represents the forest between sampled trees; this
 is not a complete inventory or a measurement of forest density. Sampling is
 anchored to the world grid, but a scale change can replace the sample set.
-To reduce 50 m raster stair-steps, a deterministic per-tree threshold feathers
-forest cover inward from class boundaries using interpolated nearby cells.
+In a local view the full sampling density extends to 65% of the window radius.
+The remaining annulus thins smoothly towards the satellite backdrop. At ground
+level these distances are 390 m and 600 m. Within the window, mature trees
+and saplings share a per-tree threshold based on interpolated forest coverage
+and a world-anchored patch pattern. This gives stepped 50 m class edges an
+uneven margin.
 Trees remain excluded from non-forest classes, including water and possible
 forest-loss cells. This visual approximation does not change the raster, area
 legend, satellite imagery, or the accuracy of the source boundaries.

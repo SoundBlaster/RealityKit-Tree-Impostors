@@ -47,3 +47,27 @@ enum FlightKey: Hashable {
                      held(.e) - held(.q), held(.w, .up) - held(.s, .down))
     }
 }
+
+/// Shares the renderer's elapsed frame time. The material only changes on pause/resume.
+struct KareliaWaveClock {
+    private var elapsed: TimeInterval = 0
+    private var pausedDuration: TimeInterval = 0
+    private var pauseStart: TimeInterval?
+
+    var isPaused: Bool { pauseStart != nil }
+    var shaderTime: Float {
+        if let pauseStart { return -1 - Float(pauseStart - pausedDuration) }
+        return Float(pausedDuration)
+    }
+
+    mutating func advance(by delta: TimeInterval) { elapsed += delta }
+
+    mutating func setMoving(_ moving: Bool) {
+        if moving && pauseStart == nil {
+            pauseStart = elapsed
+        } else if !moving, let start = pauseStart {
+            pausedDuration += elapsed - start
+            pauseStart = nil
+        }
+    }
+}

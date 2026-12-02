@@ -191,10 +191,11 @@ struct KareliaLandcover {
             return pixels[cz * width + cx] == 2 ? 1 : 0
         }
         let north = isForest(x0, z0) * (1 - u) + isForest(x0 + 1, z0) * u
-        let south = isForest(x0, z0 + 1) * (1 - u) + isForest(x0 + 1, z0 + 1) * u
-        let coverage = north * (1 - v) + south * v
-        let probability = min(1, max(0, (coverage - 0.5) * 2))
-        return threshold < probability
+        let southRow = isForest(x0, z0 + 1) * (1 - u) + isForest(x0 + 1, z0 + 1) * u
+        let coverage = north * (1 - v) + southRow * v
+        guard coverage < 1 else { return threshold < 1 }
+        let edge = 0.5 + 0.14 * thicket(east * 0.55, south * 0.55)
+        return threshold < (coverage - edge) / (1 - edge)
     }
 
     /// Influence of the nearest forest/open boundary over a nominal 24 m band.
@@ -286,12 +287,16 @@ private func thicket(_ east: Float, _ south: Float) -> Float {
 /// tree positions are illustrative samples, not remotely sensed observations.
 struct KareliaForestPlan: Equatable {
     static let maxSamples = 120_000
+    private let center: SIMD2<Float>
+    private let localRadius: Float?
     let spacingMeters: Float
     let minX: Int, maxX: Int, minZ: Int, maxZ: Int
 
     init(extentMeters: Float, centerEast: Float, centerSouth: Float, distance: Float) {
         let halfExtent = extentMeters / 2
         let radius = min(extentMeters, max(600, distance * 200))
+        localRadius = radius < halfExtent ? radius : nil
+        center = localRadius != nil ? [centerEast, centerSouth] : .zero
         let left = max(-halfExtent, centerEast - radius)
         let right = min(halfExtent, centerEast + radius)
         let top = max(-halfExtent, centerSouth - radius)
@@ -310,6 +315,12 @@ struct KareliaForestPlan: Equatable {
         minX = x.0; maxX = x.1; minZ = z.0; maxZ = z.1
     }
 
+    func canDisplay(whileLoading next: Self) -> Bool {
+        guard spacingMeters == next.spacingMeters else { return false }
+        return self == next || (min(maxX, next.maxX) - max(minX, next.minX) > (maxX - minX) / 2
+            && min(maxZ, next.maxZ) - max(minZ, next.minZ) > (maxZ - minZ) / 2)
+    }
+
     struct Tree: Equatable {
         let position: SIMD2<Float>
         let heightScale: Float
@@ -324,16 +335,22 @@ struct KareliaForestPlan: Equatable {
             for x in minX...maxX {
                 let east = (Float(x) + 0.1 + 0.8 * scatterRandom(x, z, 1)) * spacingMeters
                 let south = (Float(z) + 0.1 + 0.8 * scatterRandom(x, z, 2)) * spacingMeters
-                guard cover.value(east: east, south: south) == 2,
+                if let radius = localRadius {
+                    let normalized = simd_distance(SIMD2(east, south), center) / radius
+                    guard normalized < 1 else { continue }
+                    if normalized > 0.65 {
+                        let t = (normalized - 0.65) / 0.35
+                        let retention = 1 - t * t * (3 - 2 * t)
+                        guard scatterRandom(x, z, 9) < retention else { continue }
+                    }
+                }
+                guard cover.supportsTree(east: east, south: south, threshold: scatterRandom(x, z, 3)),
                       scatterRandom(x, z, 4) < (density?.probability(east: east, south: south) ?? 1)
                 else { continue }
                 let edge = cover.fringe(east: east, south: south, category: 2)
                 let size = scatterRandom(x, z, 5)
                 let young = edge > 0 && scatterRandom(x, z, 6) < edge * thicket(east, south)
-                if !young {
-                    guard cover.supportsTree(east: east, south: south, threshold: scatterRandom(x, z, 3)),
-                          scatterRandom(x, z, 7) >= edge * 0.72 else { continue }
-                }
+                if !young && scatterRandom(x, z, 7) < edge * 0.72 { continue }
                 let height = young ? 0.17 + 0.31 * size : 0.67 + 0.64 * size
                 let width = height * (0.79 + 0.45 * scatterRandom(x, z, 8))
                 result.append(Tree(position: [east, south], heightScale: height, widthScale: width))
@@ -447,8 +464,13 @@ struct KareliaDetailPlan: Equatable {
     init(extentMeters: Float, centerEast: Float, centerSouth: Float, distance: Float) {
         self.extentMeters = extentMeters
         // Quantization avoids rebuilding when the camera rotates around the same place.
-        gridX = Int(floor(centerEast / 24)); gridZ = Int(floor(centerSouth / 24))
         visible = distance <= 3
+        gridX = visible ? Int(floor(centerEast / 24)) : 0
+        gridZ = visible ? Int(floor(centerSouth / 24)) : 0
+    }
+
+    func canDisplay(whileLoading next: Self) -> Bool {
+        visible == next.visible && abs(gridX - next.gridX) <= 3 && abs(gridZ - next.gridZ) <= 3
     }
 
     func points(in cover: KareliaLandcover) -> [Point] {

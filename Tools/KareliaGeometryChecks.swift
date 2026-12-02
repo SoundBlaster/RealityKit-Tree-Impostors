@@ -44,6 +44,19 @@ private extension KareliaForestPlan {
 
     static func main() throws {
         checkFreeCamera()
+        var waves = KareliaWaveClock()
+        waves.advance(by: 2)
+        waves.setMoving(true)
+        let held = waves.shaderTime
+        waves.advance(by: 3)
+        waves.setMoving(true)
+        precondition(held == -3 && waves.shaderTime == held)
+        waves.setMoving(false)
+        precondition(waves.shaderTime == 3)
+        waves.advance(by: 1)
+        waves.setMoving(true)
+        precondition(waves.shaderTime == -4)
+
         let grid = try KareliaHeightField(extentMeters: 100, side: 2, heights: [10, 20, 30, 80])
         precondition(abs(grid.elevation(east: -50, south: -50) - 10) < 0.0001)
         precondition(abs(grid.elevation(east: 50, south: 50) - 80) < 0.0001)
@@ -100,12 +113,24 @@ private extension KareliaForestPlan {
         precondition(moved.positions(in: forest).contains { abs($0.x - 30_000) < 600 })
         precondition(near.positions(in: forest) == near.positions(in: forest))
         let shifted = KareliaForestPlan(extentMeters: 100_000, centerEast: -29_800, centerSouth: -30_000, distance: 0.25)
+        precondition(near.canDisplay(whileLoading: shifted))
+        precondition(!near.canDisplay(whileLoading: moved))
+        precondition(!near.canDisplay(whileLoading: overview))
+        let nearDetails = KareliaDetailPlan(extentMeters: 100_000, centerEast: 80, centerSouth: 40, distance: 1)
+        precondition(!nearDetails.canDisplay(whileLoading: KareliaDetailPlan(extentMeters: 100_000, centerEast: 1200, centerSouth: 40, distance: 1)))
         let common = Set(near.positions(in: forest)).intersection(shifted.positions(in: forest))
         precondition(common.count > 10_000, "Panning must preserve tree positions in the overlapping area")
         for distance: Float in [0.25, 5, 50, 1600] {
             let plan = KareliaForestPlan(extentMeters: 100_000, centerEast: 0, centerSouth: 0, distance: distance)
             precondition((plan.maxX - plan.minX + 1) * (plan.maxZ - plan.minZ + 1) <= 120_000)
         }
+        let fullCover = try KareliaLandcover(extentMeters: 4000, width: 1, height: 1, pixels: [2])
+        let close = KareliaForestPlan(extentMeters: 4000, centerEast: 0, centerSouth: 0, distance: 1)
+        let distances = close.positions(in: fullCover).map(simd_length)
+        precondition(distances.allSatisfy { $0 < 600 }, "Local tree window must not leave square corners")
+        let inner = distances.filter { $0 < 300 }.count
+        let outer = distances.filter { $0 > 520 }.count
+        precondition(inner > 16_000 && outer > 20 && outer < inner / 4, "Keep a dense core and taper the rim")
         let boundary = KareliaForestPlan(extentMeters: 100_000, centerEast: 49_900, centerSouth: -49_900, distance: 0.25)
         precondition(boundary.positions(in: forest).allSatisfy { abs($0.x) < 50_000 && abs($0.y) < 50_000 })
         // Soften a 50 m raster edge without adding trees to water or loss cells.
@@ -116,6 +141,10 @@ private extension KareliaForestPlan {
         precondition(!edgeCover.supportsTree(east: 110, south: 0, threshold: 0))
         precondition(edgeCover.supportsTree(east: -10, south: 0, threshold: 0.1))
         precondition(!edgeCover.supportsTree(east: -10, south: 0, threshold: 0.9))
+        let edgeOccupancy = (-90...90).map { z in
+            edgeCover.supportsTree(east: -9, south: Float(z), threshold: 0.28)
+        }
+        precondition(Set(edgeOccupancy).count == 2, "A straight source edge should vary along its length")
         let edgePlan = KareliaForestPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 1)
         let edgePoints = edgePlan.positions(in: edgeCover)
         precondition(edgePoints.allSatisfy { edgeCover.value(east: $0.x, south: $0.y) == 2 })

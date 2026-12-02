@@ -283,29 +283,34 @@ inline float2 groundVariation(float2 p) {
 // Three periodic tiles of wave slopes and height, baked by Tools/karelia/bake_lake.py.
 // Each 64-frame loop occupies eight rows. The one-texel wrapped gutter separates frames.
 inline float3 lakeBand(texture2d<half> atlas, float2 meters, float time, int band,
-                       float span, float duration, float footprint, float wavelength) {
+                       float span, float duration, float footprint, float wavelength, bool paused) {
     float detail = 1.0 - smoothstep(0.12, 0.45, footprint / wavelength);
     if (detail == 0.0) return float3(0);
     float frame = fract(time / duration) * 64.0;
-    int a = int(frame), b = (a + 1) % 64;
+    int a = paused ? (int(round(frame)) % 64) : int(frame);
     float stride = float(atlas.get_width()) / 8.0;
     float2 within = 1.0 + fract(meters / span) * (stride - 2.0);
     float2 dimensions = float2(atlas.get_width(), atlas.get_height());
     float2 uvA = (float2(a % 8, band * 8 + a / 8) * stride + within) / dimensions;
-    float2 uvB = (float2(b % 8, band * 8 + b / 8) * stride + within) / dimensions;
     constexpr sampler bilinear(coord::normalized, address::clamp_to_edge, filter::linear);
-    float3 raw = mix(float3(atlas.sample(bilinear, uvA, level(0)).rgb),
-                     float3(atlas.sample(bilinear, uvB, level(0)).rgb), fract(frame));
+    float3 raw = float3(atlas.sample(bilinear, uvA, level(0)).rgb);
+    if (!paused) {
+        int b = (a + 1) % 64;
+        float2 uvB = (float2(b % 8, band * 8 + b / 8) * stride + within) / dimensions;
+        raw = mix(raw, float3(atlas.sample(bilinear, uvB, level(0)).rgb), fract(frame));
+    }
     return (raw * 255.0 - 128.0) / 254.0 * detail;
 }
 
 inline half3 summerLake(realitykit::surface_parameters params, float footprint, float coverage, half3 photo) {
     float2 meters = params.geometry().model_position().xz * 100.0;
     auto atlas = params.textures().emissive_color();
-    float time = params.uniforms().time();
-    float3 longWave = lakeBand(atlas, meters, time, 0, 77.0, 21.0, footprint, 14.5);
-    float3 shortWave = lakeBand(atlas, meters, time, 1, 17.0, 10.0, footprint, 2.8);
-    float3 ripple = lakeBand(atlas, meters, time, 2, 3.7, 5.0, footprint, 0.56);
+    float clock = params.uniforms().custom_parameter().w;
+    bool paused = clock < 0;
+    float time = paused ? -1.0 - clock : params.uniforms().time() - clock;
+    float3 longWave = lakeBand(atlas, meters, time, 0, 77.0, 21.0, footprint, 14.5, paused);
+    float3 shortWave = lakeBand(atlas, meters, time, 1, 17.0, 10.0, footprint, 2.8, paused);
+    float3 ripple = lakeBand(atlas, meters, time, 2, 3.7, 5.0, footprint, 0.56, paused);
     float2 slope = (longWave.xy + shortWave.xy + ripple.xy) * mix(0.65, 1.0, coverage);
     float3 n = normalize(float3(-slope.x, 1, -slope.y));
     float3 eye = normalize(params.geometry().view_direction());
@@ -338,9 +343,10 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
     float2 photoUV = shoreInset ? params.geometry().custom_attribute().xy : mapUV;
     half3 base = params.textures().base_color().sample(linear, photoUV).rgb;
     float4 settings = params.uniforms().custom_parameter();
-    float fade = 1.0 - smoothstep(0.5, 4.0, settings.x);
-    float lakeFade = summer ? 1.0 - smoothstep(5.0, 28.0, settings.x) : 0.0;
-    float reliefFade = 1.0 - smoothstep(12.0, 24.0, settings.x);
+    float distance = abs(settings.x);
+    float fade = 1.0 - smoothstep(0.5, 4.0, distance);
+    float lakeFade = summer ? 1.0 - smoothstep(5.0, 28.0, distance) : 0.0;
+    float reliefFade = 1.0 - smoothstep(12.0, 24.0, distance);
     if (reliefFade == 0.0 && lakeFade == 0.0) {
         params.surface().set_emissive_color(base);
         return;
@@ -384,8 +390,9 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
     if (lakeFade * water > 0.0) {
         color = mix(color, summerLake(params, footprint, coverage, base), half(water * lakeFade));
     }
-    if (settings.w > 0.0) {
-        float2 shadowUV = (params.geometry().model_position().xz - settings.yz) * settings.w;
+    if (settings.x < 0.0) {
+        // Ground positions use 100 m units. See KareliaShadowWindow.meters.
+        float2 shadowUV = (params.geometry().model_position().xz - settings.yz) * (100.0 / 768.0);
         float edge = min(min(shadowUV.x, 1.0 - shadowUV.x), min(shadowUV.y, 1.0 - shadowUV.y));
         if (edge > 0.0) {
             constexpr sampler maskSampler(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);

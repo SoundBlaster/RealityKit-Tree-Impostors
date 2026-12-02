@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import RealityKit
 import simd
 import Metal
@@ -95,6 +96,14 @@ private final class KareliaController: ObservableObject {
     var distance: Float = 1600 // RealityKit units; one unit represents 100 m.
     var angle: Float = .pi / 4
     private var flight: KareliaFlightCamera?
+    private var waveClock = KareliaWaveClock()
+    private var frameSubscription: (any Cancellable)?
+    private var lastMotion = -TimeInterval.infinity
+    private var sceneryRevision = 0
+    private var requestedScenery: KareliaSceneryPlan?
+    private var preparingScenery = false
+    private var shadowForest: KareliaForestPlan?
+    private var lastTerrainParameters: SIMD4<Float>?
     lazy var keyboard = KareliaFlightInput { [weak self] axes, seconds in
         self?.fly(axes, seconds: seconds)
     }
@@ -113,6 +122,15 @@ private final class KareliaController: ObservableObject {
         #else
         view = KareliaKeyboardView(frame: .zero, cameraMode: .nonAR, automaticallyConfigureSession: false)
         #endif
+        frameSubscription = view.scene.subscribe(to: SceneEvents.Update.self) { [weak self] event in
+            guard let self else { return }
+            self.waveClock.advance(by: event.deltaTime)
+            self.keyboard.tick()
+            if self.waveClock.isPaused && ProcessInfo.processInfo.systemUptime - self.lastMotion >= 0.2 {
+                self.waveClock.setMoving(false)
+                self.updateCamera()
+            }
+        }
         do { try setup() } catch { status = "Ошибка загрузки: \(error)" }
     }
 
@@ -354,9 +372,17 @@ private final class KareliaController: ObservableObject {
         coarseShore?.isEnabled = !active
         for tile in fineShoreTiles { tile.isEnabled = active }
         heightField?.inset = active ? inset : nil
+        invalidateScenery()
+    }
+
+    private func invalidateScenery() {
+        sceneryRevision += 1
         forestPlan = nil
         detailPlan = nil
         shadowWindow = nil
+        shadowTexture = nil
+        shadowForest = nil
+        lastTerrainParameters = nil
     }
 
     func setFineRelief(_ enabled: Bool) {
@@ -378,7 +404,9 @@ private final class KareliaController: ObservableObject {
     func setLayer(_ index: Int) {
         guard terrainMaterials.indices.contains(index) else { return }
         layerIndex = index
-        if synchronizeWaterline() { updateCamera() }
+        _ = synchronizeWaterline()
+        lastTerrainParameters = nil
+        updateCamera()
         updateTerrainMaterial()
         for entity in detailEntities { entity.isEnabled = index < 2 }
     }
@@ -387,9 +415,7 @@ private final class KareliaController: ObservableObject {
         let active = detailedShoreEnabled && layerIndex == 1
         guard active != (landcover?.waterline != nil) else { return false }
         landcover?.waterline = active ? observedWaterline : nil
-        forestPlan = nil
-        detailPlan = nil
-        shadowWindow = nil
+        invalidateScenery()
         return true
     }
 
@@ -398,24 +424,28 @@ private final class KareliaController: ObservableObject {
         if synchronizeWaterline() { updateCamera() }
     }
 
-    private func cameraMaterial(_ selected: any RealityKit.Material) -> any RealityKit.Material {
+    private func cameraMaterial(_ selected: any RealityKit.Material, parameters: SIMD4<Float>) -> any RealityKit.Material {
         guard var material = selected as? CustomMaterial else { return selected }
-        if shadowsEnabled, let window = shadowWindow, let shadowTexture {
+        if parameters.x < 0, let shadowTexture {
             material.ambientOcclusion = .init(texture: .init(shadowTexture))
-            material.custom.value = [distance, window.origin.x / 100, window.origin.y / 100,
-                                     100 / KareliaShadowWindow.meters]
-        } else {
-            material.custom.value = [distance, 0, 0, 0]
         }
+        material.custom.value = parameters
         return material
     }
 
     private func updateTerrainMaterial() {
-        let regional = cameraMaterial(terrainMaterials[layerIndex])
+        guard terrainMaterials.indices.contains(layerIndex) else { return }
+        let showShadow = shadowsEnabled && distance < 4 && shadowWindow != nil && shadowTexture != nil
+        let lod = (min(distance, 28) * 64).rounded() / 64
+        let origin = (shadowWindow?.origin ?? .zero) / 100
+        let parameters = SIMD4<Float>(showShadow ? -lod : lod, origin.x, origin.y, layerIndex == 1 ? waveClock.shaderTime : 0)
+        guard lastTerrainParameters != parameters else { return }
+        lastTerrainParameters = parameters
+        let regional = cameraMaterial(terrainMaterials[layerIndex], parameters: parameters)
         terrain?.model?.materials = [regional]
         let local: any RealityKit.Material
         if landcover?.waterline != nil, let shoreSummerMaterial {
-            local = cameraMaterial(shoreSummerMaterial)
+            local = cameraMaterial(shoreSummerMaterial, parameters: parameters)
         } else {
             local = regional
         }
@@ -425,11 +455,12 @@ private final class KareliaController: ObservableObject {
 
     func toggleShadows() {
         shadowsEnabled.toggle()
-        updateTerrainMaterial()
+        updateCamera()
     }
 
     func zoom(_ factor: Float) {
         if flight != nil {
+            markMotion()
             flight?.advance(input: [0, 0, 1], meters: distance * 100 * (1 - factor))
         } else {
             distance = max(0.15, min(2400, distance * factor))
@@ -456,7 +487,7 @@ private final class KareliaController: ObservableObject {
         updateCamera()
     }
     func rotate() {
-        if flight != nil { flight?.turn(yaw: .pi / 4, pitch: 0) }
+        if flight != nil { markMotion(); flight?.turn(yaw: .pi / 4, pitch: 0) }
         else { angle += .pi / 4 }
         updateCamera()
     }
@@ -476,6 +507,7 @@ private final class KareliaController: ObservableObject {
     }
     private func resetFlight() {
         keyboard.stop()
+        waveClock.setMoving(false)
         flight = nil
     }
 
@@ -487,7 +519,13 @@ private final class KareliaController: ObservableObject {
         updateCamera()
     }
 
+    private func markMotion() {
+        lastMotion = ProcessInfo.processInfo.systemUptime
+        waveClock.setMoving(true)
+    }
+
     private func beginFlight() {
+        markMotion()
         guard flight == nil, heightField != nil else { return }
         let pose = camera.transformMatrix(relativeTo: nil)
         let eye = pose.columns.3
@@ -551,29 +589,13 @@ private final class KareliaController: ObservableObject {
         }
         let plan = KareliaForestPlan(extentMeters: field.extentMeters, centerEast: forestCenter.x,
                                      centerSouth: forestCenter.y, distance: forestDistance)
-        let forestChanged = plan != forestPlan
-        if forestChanged {
-            do { try rebuildTrees(plan: plan) } catch { status = "Ошибка леса: \(error)"; return }
-        }
-        let nextWindow = distance < 4 ? KareliaShadowWindow(center: [targetEast, targetSouth]) : nil
-        if forestChanged || nextWindow != shadowWindow {
-            do {
-                if let nextWindow, let shadowStamp, !renderedTrees.isEmpty {
-                    let mask = try shadowStamp.mask(for: renderedTrees, in: nextWindow, field: field, atlasMeters: atlasScale * 100)
-                    shadowTexture = try TextureResource(image: mask, options: .init(semantic: .raw))
-                } else {
-                    shadowTexture = nil
-                }
-                shadowWindow = nextWindow
-            } catch { status = "Ошибка теней: \(error)"; return }
-        }
-        let nextDetailPlan = KareliaDetailPlan(extentMeters: field.extentMeters, centerEast: targetEast,
-                                               centerSouth: targetSouth, distance: distance)
-        if nextDetailPlan != detailPlan {
-            do { try rebuildDetails(plan: nextDetailPlan) } catch { status = "Ошибка деталей: \(error)"; return }
-        }
+        let detail = KareliaDetailPlan(extentMeters: field.extentMeters, centerEast: targetEast,
+                                      centerSouth: targetSouth, distance: distance)
+        let shadow = shadowsEnabled && distance < 4 ? KareliaShadowWindow(center: focus) : nil
+        requestedScenery = KareliaSceneryPlan(revision: sceneryRevision, forest: plan, detail: detail,
+                                              shadow: shadow, moving: waveClock.isPaused)
+        prepareScenery()
         if layerIndex < 2 { updateTerrainMaterial() }
-        trees?.isEnabled = !renderedTrees.isEmpty
         if var material = treeMaterial {
             material.custom.value = [position.x, position.y, position.z, atlasScale]
             trees?.model?.materials = [material]
@@ -584,35 +606,74 @@ private final class KareliaController: ObservableObject {
         if status != ready { status = ready }
     }
 
-    private func rebuildTrees(plan: KareliaForestPlan) throws {
-        guard let field = heightField, let cover = landcover, let trees, let model = trees.model else { return }
-        let instances = plan.trees(in: cover, density: canopyDensity)
-        renderedTrees = instances
-        guard !instances.isEmpty else { forestPlan = plan; trees.isEnabled = false; return }
-        let data = try LowLevelInstanceData(instanceCount: instances.count)
-        data.withMutableTransforms { transforms in
-            for (index, instance) in instances.enumerated() {
-                let point = instance.position
-                var matrix = matrix_identity_float4x4
-                matrix.columns.0.x = instance.widthScale
-                matrix.columns.1.y = instance.heightScale
-                matrix.columns.2.z = instance.widthScale
-                matrix.columns.3 = [point.x / 100, field.elevation(east: point.x, south: point.y) / 100,
-                                    point.y / 100, 1]
-                transforms[index] = matrix
+    /// One worker services the latest camera request. RealityKit receives finished buffers on the main actor.
+    private func prepareScenery() {
+        guard !preparingScenery, let plan = requestedScenery, let cover = landcover, let field = heightField else { return }
+        let needsTrees = plan.forest != forestPlan
+        let needsDetails = plan.detail != detailPlan
+        let needsShadow = !plan.moving && plan.shadow != nil &&
+            (plan.shadow != shadowWindow || shadowForest != plan.forest)
+        guard needsTrees || needsDetails || needsShadow else { return }
+        preparingScenery = true
+        let previousTrees = renderedTrees, density = canopyDensity, stamp = shadowStamp, meters = atlasScale * 100
+        Task { [weak self] in
+            do {
+                let (forest, details, mask) = try await Task.detached(priority: .userInitiated) {
+                    let forest = needsTrees ? KareliaTreeBatch(plan: plan.forest, cover: cover, density: density, field: field) : nil
+                    let details = needsDetails ? KareliaDetailBatch(plan: plan.detail, cover: cover, field: field) : nil
+                    var mask: CGImage?
+                    if needsShadow, let window = plan.shadow, let stamp {
+                        mask = try stamp.mask(for: forest?.trees ?? previousTrees, in: window, field: field, atlasMeters: meters)
+                    }
+                    return (forest, details, mask)
+                }.value
+                guard let self, let current = self.requestedScenery else { return }
+                if plan.revision == current.revision {
+                    if let forest, plan.forest.canDisplay(whileLoading: current.forest) {
+                        try self.applyTrees(plan: plan.forest, batch: forest)
+                    }
+                    if let details, plan.detail.canDisplay(whileLoading: current.detail) {
+                        try self.applyDetails(plan: plan.detail, batch: details, field: field)
+                    }
+                    if needsShadow, !current.moving, current.shadow == plan.shadow, current.forest == plan.forest {
+                        self.shadowTexture = try mask.map { try TextureResource(image: $0, options: .init(semantic: .raw)) }
+                        self.shadowWindow = plan.shadow
+                        self.shadowForest = plan.forest
+                        self.lastTerrainParameters = nil
+                        self.updateTerrainMaterial()
+                    }
+                }
+            } catch {
+                self?.status = "Ошибка подготовки ландшафта: \(error)"
             }
+            self?.preparingScenery = false
+            if self?.requestedScenery != plan { self?.prepareScenery() }
+        }
+    }
+
+    private func applyTrees(plan: KareliaForestPlan, batch: KareliaTreeBatch) throws {
+        guard let trees, let model = trees.model else { return }
+        guard !batch.trees.isEmpty else {
+            renderedTrees = []
+            forestPlan = plan
+            trees.isEnabled = false
+            return
+        }
+        let data = try LowLevelInstanceData(instanceCount: batch.transforms.count)
+        data.withMutableTransforms { transforms in
+            _ = transforms.update(from: batch.transforms)
         }
         let margin: Float = 1
         let step = plan.spacingMeters / 100
         let box = BoundingBox(min: [Float(plan.minX) * step - margin, -5, Float(plan.minZ) * step - margin],
                               max: [Float(plan.maxX + 1) * step + margin, 10, Float(plan.maxZ + 1) * step + margin])
         trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: box))
+        renderedTrees = batch.trees
+        trees.isEnabled = true
         forestPlan = plan
     }
 
-    private func shoreEntities(plan: KareliaDetailPlan, cover: KareliaLandcover,
-                               field: KareliaHeightField) throws -> [ModelEntity] {
-        let rocks = plan.shoreRocks(in: cover)
+    private func shoreEntities(rocks: [KareliaDetailPlan.ShoreRock], field: KareliaHeightField) throws -> [ModelEntity] {
         var entities = [ModelEntity]()
         for (prototype, batch) in Dictionary(grouping: rocks, by: \.prototype) {
             guard let model = shoreModels[prototype] else { continue }
@@ -650,54 +711,12 @@ private final class KareliaController: ObservableObject {
         return entities
     }
 
-    private func rebuildDetails(plan: KareliaDetailPlan) throws {
-        guard let field = heightField, let cover = landcover else { return }
-        let points = plan.points(in: cover)
-        var created = try shoreEntities(plan: plan, cover: cover, field: field)
-        for kind in KareliaDetailPlan.Kind.allCases {
-            var positions = [SIMD3<Float>](), texcoords = [SIMD2<Float>](), indices = [UInt32]()
-            func triangle(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>,
-                          _ ua: SIMD2<Float> = [0, 0], _ ub: SIMD2<Float> = [1, 0], _ uc: SIMD2<Float> = [0.5, 1]) {
-                let start = UInt32(positions.count)
-                positions.append(contentsOf: [a, b, c]); indices.append(contentsOf: [start, start + 1, start + 2])
-                texcoords.append(contentsOf: [ua, ub, uc])
-            }
-            func card(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>) {
-                triangle(a, b, c, [0, 0], [1, 0], [1, 1])
-                triangle(a, c, d, [0, 0], [1, 1], [0, 1])
-            }
-            for item in points where item.kind == kind {
-                let p = item.position
-                let ground = field.elevation(east: p.x, south: p.y) / 100 + 0.0001
-                let x = p.x / 100, z = p.y / 100
-                let size: Float = (0.45 + item.variant * 0.6) / 100
-                let base = SIMD3<Float>(x, ground, z)
-                switch kind {
-                case .grass, .shrub:
-                    let r = size * (kind == .grass ? 0.8 : 1.2)
-                    let h = size * (kind == .grass ? 0.55 : 1.0)
-                    card(base + [-r, 0, 0], base + [r, 0, 0], base + [r, h, 0], base + [-r, h, 0])
-                    card(base + [0, 0, -r], base + [0, 0, r], base + [0, h, r], base + [0, h, -r])
-                    if kind == .shrub {
-                        let y = h * 0.5
-                        card(base + [-r, y, -r], base + [r, y, -r], base + [r, y, r], base + [-r, y, r])
-                    }
-                case .stone:
-                    let top = base + SIMD3<Float>(0, size * 0.45, 0)
-                    let corners: [SIMD3<Float>] = [[-size, 0, 0], [-size * 0.4, 0, -size * 0.8], [size * 0.55, 0, -size], [size, 0, 0], [size * 0.45, 0, size * 0.65], [-size * 0.7, 0, size * 0.75]]
-                    for i in 0..<corners.count { triangle(base + corners[i], base + corners[(i + 1) % corners.count], top) }
-                case .stump:
-                    let r = size * 0.32, h = size * 0.55
-                    let a = base + SIMD3<Float>(-r, 0, -r), b = base + SIMD3<Float>(r, 0, -r)
-                    let c = base + SIMD3<Float>(r, 0, r), d = base + SIMD3<Float>(-r, 0, r)
-                    let up = SIMD3<Float>(0, h, 0)
-                    for (v, w) in [(a,b), (b,c), (c,d), (d,a)] { triangle(v, w, w + up); triangle(v, w + up, v + up) }
-                    triangle(a + up, b + up, c + up); triangle(a + up, c + up, d + up)
-                }
-            }
-            guard !positions.isEmpty else { continue }
+    private func applyDetails(plan: KareliaDetailPlan, batch: KareliaDetailBatch, field: KareliaHeightField) throws {
+        var created = try shoreEntities(rocks: batch.rocks, field: field)
+        for ground in batch.ground {
+            let kind = ground.kind
             var mesh = MeshDescriptor(name: "illustrative-ground-\(kind)")
-            mesh.positions = .init(positions); mesh.textureCoordinates = .init(texcoords); mesh.primitives = .triangles(indices)
+            mesh.positions = .init(ground.positions); mesh.textureCoordinates = .init(ground.texcoords); mesh.primitives = .triangles(ground.indices)
             let rgb: (CGFloat, CGFloat, CGFloat) = switch kind {
                 case .grass: (0.30, 0.39, 0.16)
                 case .shrub: (0.18, 0.28, 0.11)

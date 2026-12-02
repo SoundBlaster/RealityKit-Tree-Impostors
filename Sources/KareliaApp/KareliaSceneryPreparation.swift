@@ -1,0 +1,95 @@
+import Foundation
+import CoreGraphics
+import simd
+
+struct KareliaSceneryPlan: Equatable {
+    let revision: Int
+    let forest: KareliaForestPlan
+    let detail: KareliaDetailPlan
+    let shadow: KareliaShadowWindow?
+    let moving: Bool
+}
+
+struct KareliaTreeBatch {
+    let trees: [KareliaForestPlan.Tree]
+    let transforms: [simd_float4x4]
+
+    init(plan: KareliaForestPlan, cover: KareliaLandcover, density: KareliaCanopyDensity?, field: KareliaHeightField) {
+        trees = plan.trees(in: cover, density: density)
+        transforms = trees.map { tree in
+            let point = tree.position
+            var matrix = matrix_identity_float4x4
+            matrix.columns.0.x = tree.widthScale
+            matrix.columns.1.y = tree.heightScale
+            matrix.columns.2.z = tree.widthScale
+            matrix.columns.3 = [point.x / 100, field.elevation(east: point.x, south: point.y) / 100, point.y / 100, 1]
+            return matrix
+        }
+    }
+}
+
+struct KareliaGroundBatch {
+    let kind: KareliaDetailPlan.Kind
+    let positions: [SIMD3<Float>]
+    let texcoords: [SIMD2<Float>]
+    let indices: [UInt32]
+
+    static func meshes(plan: KareliaDetailPlan, cover: KareliaLandcover, field: KareliaHeightField) -> [Self] {
+        let points = plan.points(in: cover)
+        var batches = [Self]()
+        for kind in KareliaDetailPlan.Kind.allCases {
+            var positions = [SIMD3<Float>](), texcoords = [SIMD2<Float>](), indices = [UInt32]()
+            func triangle(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>,
+                          _ ua: SIMD2<Float> = [0, 0], _ ub: SIMD2<Float> = [1, 0], _ uc: SIMD2<Float> = [0.5, 1]) {
+                let start = UInt32(positions.count)
+                positions.append(contentsOf: [a, b, c]); indices.append(contentsOf: [start, start + 1, start + 2])
+                texcoords.append(contentsOf: [ua, ub, uc])
+            }
+            func card(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>) {
+                triangle(a, b, c, [0, 0], [1, 0], [1, 1])
+                triangle(a, c, d, [0, 0], [1, 1], [0, 1])
+            }
+            for item in points where item.kind == kind {
+                let p = item.position
+                let ground = field.elevation(east: p.x, south: p.y) / 100 + 0.0001
+                let x = p.x / 100, z = p.y / 100
+                let size: Float = (0.45 + item.variant * 0.6) / 100
+                let base = SIMD3<Float>(x, ground, z)
+                switch kind {
+                case .grass, .shrub:
+                    let r = size * (kind == .grass ? 0.8 : 1.2)
+                    let h = size * (kind == .grass ? 0.55 : 1.0)
+                    card(base + [-r, 0, 0], base + [r, 0, 0], base + [r, h, 0], base + [-r, h, 0])
+                    card(base + [0, 0, -r], base + [0, 0, r], base + [0, h, r], base + [0, h, -r])
+                    if kind == .shrub {
+                        let y = h * 0.5
+                        card(base + [-r, y, -r], base + [r, y, -r], base + [r, y, r], base + [-r, y, r])
+                    }
+                case .stone:
+                    let top = base + SIMD3<Float>(0, size * 0.45, 0)
+                    let corners: [SIMD3<Float>] = [[-size, 0, 0], [-size * 0.4, 0, -size * 0.8], [size * 0.55, 0, -size], [size, 0, 0], [size * 0.45, 0, size * 0.65], [-size * 0.7, 0, size * 0.75]]
+                    for i in 0..<corners.count { triangle(base + corners[i], base + corners[(i + 1) % corners.count], top) }
+                case .stump:
+                    let r = size * 0.32, h = size * 0.55
+                    let a = base + SIMD3<Float>(-r, 0, -r), b = base + SIMD3<Float>(r, 0, -r)
+                    let c = base + SIMD3<Float>(r, 0, r), d = base + SIMD3<Float>(-r, 0, r)
+                    let up = SIMD3<Float>(0, h, 0)
+                    for (v, w) in [(a,b), (b,c), (c,d), (d,a)] { triangle(v, w, w + up); triangle(v, w + up, v + up) }
+                    triangle(a + up, b + up, c + up); triangle(a + up, c + up, d + up)
+                }
+            }
+            if !positions.isEmpty { batches.append(.init(kind: kind, positions: positions, texcoords: texcoords, indices: indices)) }
+        }
+        return batches
+    }
+}
+
+struct KareliaDetailBatch {
+    let rocks: [KareliaDetailPlan.ShoreRock]
+    let ground: [KareliaGroundBatch]
+
+    init(plan: KareliaDetailPlan, cover: KareliaLandcover, field: KareliaHeightField) {
+        rocks = plan.shoreRocks(in: cover)
+        ground = KareliaGroundBatch.meshes(plan: plan, cover: cover, field: field)
+    }
+}

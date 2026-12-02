@@ -42,7 +42,6 @@ private extension FlightKey {
 final class KareliaFlightInput {
     private let move: (SIMD3<Float>, Float) -> Void
     private var keys = Set<FlightKey>()
-    private var timer: Timer?
     private var lastTick = TimeInterval.zero
     fileprivate var fast = false
 
@@ -50,15 +49,8 @@ final class KareliaFlightInput {
 
     fileprivate func press(_ key: FlightKey) {
         guard !keys.contains(key) else { return }
-        tick()
+        if keys.isEmpty { lastTick = ProcessInfo.processInfo.systemUptime } else { tick() }
         keys.insert(key)
-        if timer == nil {
-            let timer = Timer(timeInterval: 1 / 60, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.tick() }
-            }
-            self.timer = timer
-            RunLoop.main.add(timer, forMode: .common)
-        }
     }
 
     fileprivate func release(_ key: FlightKey) {
@@ -69,13 +61,13 @@ final class KareliaFlightInput {
     }
 
     func stop() {
-        timer?.invalidate()
-        timer = nil
         keys.removeAll()
         fast = false
     }
 
-    private func tick() {
+    /// The camera advances once per RealityKit update, including on a 120 Hz display.
+    func tick() {
+        guard !keys.isEmpty else { return }
         let now = ProcessInfo.processInfo.systemUptime
         let elapsed = Float(max(0, min(now - lastTick, 0.1)))
         lastTick = now
