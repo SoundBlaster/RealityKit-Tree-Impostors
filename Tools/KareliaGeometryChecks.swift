@@ -58,6 +58,25 @@ import Foundation
         let edgePoints = edgePlan.positions(in: edgeCover)
         precondition(edgePoints.allSatisfy { edgeCover.value(east: $0.x, south: $0.y) == 2 })
         precondition(edgePoints == edgePlan.positions(in: edgeCover))
+        // Canopy is a historical density hint, never a replacement for land cover.
+        let fullForest = try KareliaLandcover(extentMeters: 400, width: 2, height: 2, pixels: [2, 2, 2, 2])
+        let highDensity = try KareliaCanopyDensity(extentMeters: 400, width: 2, height: 2, pixels: [100, 100, 100, 100])
+        let lowDensity = try KareliaCanopyDensity(extentMeters: 400, width: 2, height: 2, pixels: [0, 0, 0, 0])
+        let missingDensity = try KareliaCanopyDensity(extentMeters: 400, width: 2, height: 2, pixels: [255, 255, 255, 255])
+        let transitionDensity = try KareliaCanopyDensity(extentMeters: 400, width: 2, height: 2, pixels: [0, 100, 0, 100])
+        let midway = transitionDensity.probability(east: 0, south: 0)
+        precondition(midway > 0.5 && midway < 0.65, "Density transitions must not have 50 m steps")
+        precondition(transitionDensity.probability(east: 500, south: 0) == 1)
+        let densePoints = edgePlan.positions(in: fullForest, density: highDensity)
+        let sparsePoints = edgePlan.positions(in: fullForest, density: lowDensity)
+        precondition(densePoints.count > sparsePoints.count * 3 && !sparsePoints.isEmpty)
+        precondition(edgePlan.positions(in: fullForest, density: missingDensity) == edgePlan.positions(in: fullForest))
+        precondition(edgePlan.positions(in: edgeCover, density: highDensity).allSatisfy { edgeCover.value(east: $0.x, south: $0.y) == 2 })
+        precondition(edgePlan.positions(in: fullForest, density: lowDensity) == sparsePoints)
+        do {
+            _ = try KareliaCanopyDensity(extentMeters: 400, width: 1, height: 1, pixels: [101])
+            preconditionFailure("invalid density was accepted")
+        } catch {}
         print("Karelia geometry: orientation, interpolation, edges and validation verified")
     }
 }

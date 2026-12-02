@@ -28,6 +28,7 @@ private struct KareliaManifest: Decodable {
     let heightShape: [Int]
     let shape: [Int]
     let pixelSizeM: Int
+    let boundsM: [Double]
     let referenceDate: String
     let currentDate: String
     let fallbackDate: String
@@ -35,6 +36,7 @@ private struct KareliaManifest: Decodable {
 }
 
 private struct TreeManifest: Decodable { let orthoScale: Float }
+private struct CanopyMetadata: Decodable { let shape: [Int], boundsM: [Double]; let pixelSizeM: Int }
 private struct Candidate: Decodable { let x: Float, y: Float, pixels: Int, classId: Int; let lat: Double, lon: Double }
 private struct RecentSources: Decodable {
     struct Entry: Decodable { let date: String, pixelCount: Int }
@@ -60,6 +62,7 @@ private final class KareliaController: ObservableObject {
     var terrainMaterials = [UnlitMaterial]()
     var heightField: KareliaHeightField?
     var landcover: KareliaLandcover?
+    var canopyDensity: KareliaCanopyDensity?
     var manifest: KareliaManifest?
     var targetEast: Float = 0
     var targetSouth: Float = 0
@@ -104,6 +107,15 @@ private final class KareliaController: ObservableObject {
         let field = try KareliaHeightField(extentMeters: manifest.extentM, side: side, heights: elevations)
         let cover = try KareliaLandcover(extentMeters: manifest.extentM, width: manifest.shape[1],
             height: manifest.shape[0], pixels: Array(Data(contentsOf: asset("landcover", "u8", subdirectory: "Karelia"))))
+        let canopyMetadata = try decoder.decode(CanopyMetadata.self,
+            from: Data(contentsOf: asset("canopy-density", "json", subdirectory: "Karelia")))
+        guard canopyMetadata.shape == manifest.shape, canopyMetadata.boundsM == manifest.boundsM,
+              canopyMetadata.pixelSizeM == manifest.pixelSizeM else {
+            throw NSError(domain: "Canopy grid does not match the Karelia dataset", code: 1)
+        }
+        canopyDensity = try KareliaCanopyDensity(extentMeters: manifest.extentM,
+            width: manifest.shape[1], height: manifest.shape[0],
+            pixels: Array(Data(contentsOf: asset("canopy-density", "u8", subdirectory: "Karelia"))))
         self.manifest = manifest
         let displayField = try downsample(field)
         self.heightField = displayField
@@ -257,7 +269,7 @@ private final class KareliaController: ObservableObject {
 
     private func rebuildTrees(plan: KareliaForestPlan) throws {
         guard let field = heightField, let cover = landcover, let trees, let model = trees.model else { return }
-        let points = plan.positions(in: cover)
+        let points = plan.positions(in: cover, density: canopyDensity)
         treeCount = points.count
         guard !points.isEmpty else { forestPlan = plan; trees.isEnabled = false; return }
         let data = try LowLevelInstanceData(instanceCount: points.count)
@@ -372,6 +384,7 @@ private struct KareliaContentView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Источники и ограничения").font(.title2.bold())
                     Text("Спутниковые снимки Sentinel-2: 2025 и 2026; WorldCover: 2021; Copernicus DEM. Деревья созданы процедурно, а изменения леса являются предварительной оценкой.")
+                    Text("Плотность растительности приблизительно основана на Meta/WRI CHMv2 (снимки разных лет, в основном 2010-е), CC BY 4.0, исходные снимки © Vantor: https://registry.opendata.aws/dataforgood-fb-forestsv2/. Это модель высоты крон, а не перепись деревьев; свежие изменения леса в исходных данных могут отсутствовать.")
                     Text("Модель пихты: Fir Tree 01, Rico Cilliers / Poly Haven, CC0. Размер и расположение деревьев сгенерированы для визуализации.")
                     ForEach(controller.manifest?.attribution ?? [], id: \.self) { Text($0).font(.caption) }
                     Button("Закрыть") { controller.showAttribution = false }

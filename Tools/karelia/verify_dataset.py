@@ -31,6 +31,24 @@ def main():
         raise ValueError('landcover raw and PNG differ')
     if raw.max() > 6:
         raise ValueError('unknown class ID')
+    canopy_path = root / 'canopy-density.u8'
+    canopy_metadata_path = root / 'canopy-density.json'
+    if canopy_path.exists() != canopy_metadata_path.exists():
+        raise ValueError('canopy data and provenance must be present together')
+    if canopy_path.exists():
+        canopy_meta = json.loads(canopy_metadata_path.read_text())
+        if (canopy_meta['shape'] != manifest['shape'] or canopy_meta['bounds_m'] != manifest['bounds_m']
+                or canopy_meta['pixel_size_m'] != manifest['pixel_size_m'] or canopy_meta['crs'] != manifest['crs']):
+            raise ValueError('canopy grid does not align with dataset')
+        canopy_bytes = canopy_path.read_bytes()
+        if hashlib.sha256(canopy_bytes).hexdigest() != canopy_meta['sha256']:
+            raise ValueError('canopy hash mismatch')
+        canopy = np.frombuffer(canopy_bytes, dtype=np.uint8)
+        if canopy.size != raw.size or np.any((canopy > 100) & (canopy != 255)):
+            raise ValueError('invalid canopy density values')
+        known_fraction = float(np.mean(canopy != 255))
+        if abs(known_fraction - canopy_meta['known_fraction']) > 1e-9:
+            raise ValueError('canopy coverage does not match provenance')
     for name in ('satellite.png', 'satellite-display.png', 'candidate-overlay.png',
                  'cover-map.png', 'recent-display.png'):
         with Image.open(root / name) as image:

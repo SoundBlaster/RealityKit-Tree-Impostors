@@ -85,6 +85,40 @@ struct KareliaLandcover {
     }
 }
 
+/// Historical canopy-cover proxy: 0...100 percent, 255 means unavailable.
+struct KareliaCanopyDensity {
+    let extentMeters: Float
+    let width: Int, height: Int
+    let pixels: [UInt8]
+
+    init(extentMeters: Float, width: Int, height: Int, pixels: [UInt8]) throws {
+        guard extentMeters.isFinite, extentMeters > 0, width > 0, height > 0,
+              width <= 100_000, height <= 100_000, pixels.count == width * height,
+              pixels.allSatisfy({ $0 <= 100 || $0 == 255 }) else {
+            throw NSError(domain: "Invalid Karelia canopy density grid", code: 1)
+        }
+        self.extentMeters = extentMeters
+        self.width = width; self.height = height; self.pixels = pixels
+    }
+
+    func probability(east: Float, south: Float) -> Float {
+        let x = east / extentMeters + 0.5, z = south / extentMeters + 0.5
+        guard x.isFinite, z.isFinite, x >= 0, z >= 0, x < 1, z < 1 else { return 1 }
+        let px = x * Float(width) - 0.5, pz = z * Float(height) - 0.5
+        let x0 = Int(floor(px)), z0 = Int(floor(pz))
+        let u = px - Float(x0), v = pz - Float(z0)
+        func sample(_ col: Int, _ row: Int) -> Float {
+            let cx = min(max(col, 0), width - 1), cz = min(max(row, 0), height - 1)
+            let value = pixels[cz * width + cx]
+            // Preserve some possible regrowth where the older canopy data is empty.
+            return value == 255 ? 1 : 0.15 + 0.85 * Float(value) / 100
+        }
+        let north = sample(x0, z0) * (1 - u) + sample(x0 + 1, z0) * u
+        let south = sample(x0, z0 + 1) * (1 - u) + sample(x0 + 1, z0 + 1) * u
+        return north * (1 - v) + south * v
+    }
+}
+
 /// Bounded, world-anchored sampling of forest cover at the current view scale.
 /// At broad scales the satellite texture supplies the forest backdrop; individual
 /// tree positions are illustrative samples, not remotely sensed observations.
@@ -100,7 +134,7 @@ struct KareliaForestPlan: Equatable {
         let right = min(halfExtent, centerEast + radius)
         let top = max(-halfExtent, centerSouth - radius)
         let bottom = min(halfExtent, centerSouth + radius)
-        var spacing: Float = 8
+        var spacing: Float = 4
         func indices(_ minValue: Float, _ maxValue: Float, _ step: Float) -> (Int, Int) {
             (Int(floor(minValue / step)), Int(ceil(maxValue / step)) - 1)
         }
@@ -114,7 +148,7 @@ struct KareliaForestPlan: Equatable {
         minX = x.0; maxX = x.1; minZ = z.0; maxZ = z.1
     }
 
-    func positions(in cover: KareliaLandcover) -> [SIMD2<Float>] {
+    func positions(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [SIMD2<Float>] {
         guard minX <= maxX, minZ <= maxZ else { return [] }
         var result = [SIMD2<Float>]()
         result.reserveCapacity((maxX - minX + 1) * (maxZ - minZ + 1))
@@ -129,7 +163,8 @@ struct KareliaForestPlan: Equatable {
             for x in minX...maxX {
                 let east = (Float(x) + 0.1 + 0.8 * random(x, z, 1)) * spacingMeters
                 let south = (Float(z) + 0.1 + 0.8 * random(x, z, 2)) * spacingMeters
-                if cover.supportsTree(east: east, south: south, threshold: random(x, z, 3)) {
+                if cover.supportsTree(east: east, south: south, threshold: random(x, z, 3)),
+                   random(x, z, 4) < (density?.probability(east: east, south: south) ?? 1) {
                     result.append(SIMD2(east, south))
                 }
             }

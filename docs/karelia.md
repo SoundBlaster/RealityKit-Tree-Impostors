@@ -52,6 +52,37 @@ same physical length. The generated manifest records the actual bounds.
 
 ## Sources and attribution
 
+### Forest structure research sources
+
+- [Meta / WRI CHMv2](https://registry.opendata.aws/dataforgood-fb-forestsv2/)
+  ([method and limitations](https://www.nature.com/articles/s41597-026-07882-0)):
+  modeled canopy height in approximately meter-resolution cloud-optimized
+  GeoTIFFs, CC BY 4.0; acquisition dates differ by location. The 2026 release is
+  not a 2026 measurement. For the pilot centre, source metadata reports
+  2018-07-29. Sparse and cloudy data, shadows, slope, and model errors limit
+  local accuracy. Satellite-predicted height is not an inventory of trunks.
+- [GLC_FCS10](https://zenodo.org/records/14729665): 2023 global 10 m broad
+  land-cover classes including coniferous, broadleaf, mixed forest and shrub;
+  CC BY 4.0. Classification errors and historical changes apply. This is a
+  possible future vegetation-type source, not currently used for species.
+- [Copernicus CGLS-LC100](https://developers.google.com/earth-engine/datasets/catalog/COPERNICUS_Landcover_100m_Proba-V-C3_Global):
+  global 2015–2019 100 m tree-cover fraction and broad forest classes, free and
+  open. Percent canopy cover is not the number of individual trees.
+- [ForestPaths tree genus map](https://zenodo.org/records/13341104): 2020,
+  early access, 10 m classes including spruce, pine and larch, CC BY 4.0. Its
+  tile grid did not include the pilot centre in our 2026-12-02 check; coverage
+  elsewhere in the 100 km area has not been verified. Not used in this demo.
+- [ETH global canopy height 2020](https://www.nature.com/articles/s41559-023-02206-6):
+  Sentinel-2-derived modeled 10 m canopy height, CC BY 4.0; an alternative
+  historical baseline, not direct measurements of individual trees.
+
+Meta/WRI CHMv2 tiles intersecting the pilot bounding rectangle were checked for
+availability on 2026-12-02 (49 HTTP 200 responses); this does not establish
+validity of every pixel. One 128×128 pixel window at the centre was read. The
+dataset's projected pixel spacing is about 1.19 m in EPSG:3857; the approximate
+ground spacing at the pilot latitude is 0.53 m. This is sampling, not a claim
+that individual crowns or heights are known to that accuracy.
+
 - [Sentinel-2 COG registry](https://registry.opendata.aws/sentinel-2-l2a-cogs/),
   accessed via Earth Search STAC. Contains modified Copernicus Sentinel data
   (2025, 2026).
@@ -109,3 +140,28 @@ forest cover inward from class boundaries using interpolated nearby cells.
 Trees remain excluded from non-forest classes, including water and possible
 forest-loss cells. This visual approximation does not change the raster, area
 legend, satellite imagery, or the accuracy of the source boundaries.
+
+For this pilot `canopy-density.u8` is aligned with the 50 m land-cover grid.
+It stores a proxy for the share of canopy at least 3 m high: four-by-four
+samples per cell from historical CHMv2, using GDAL nearest-neighbour sampling
+and available overviews. Values 0–100 are percentages of valid samples, 255 is
+missing; cells with less than 75% valid samples are missing. This is not an
+exact aggregation of all original pixels, a tree count, or current measured
+canopy cover. A deterministic thinning probability of `0.15 + 0.85 × cover`
+guides tree placement in cells already classified as forest; the 15% floor
+allows possible regrowth after older imagery. Missing canopy cells retain the
+previous density. At close range the candidate grid uses 4 m rather than 8 m,
+still subject to the global sampling budget. Raster values are interpolated
+for rendering; current water and possible loss classes remain excluded.
+
+Rebuild the density separately on the data volume, then install both output
+files into `Resources/Karelia` and run `verify_dataset.py`:
+
+```sh
+python Tools/karelia/build_canopy_density.py Resources/Karelia --out /path/to/new/density
+```
+
+The JSON companion records source, sample settings, tile keys, geospatial
+alignment, missing-data fraction and the byte raster's SHA-256. The copied data
+is derived from Meta and World Resources Institute CHMv2, CC BY 4.0, based on
+Vantor imagery; attribution and provenance remain in the demo.
