@@ -127,8 +127,10 @@ estimated changes, imagery dates, source and resolution.
 `analysis-indices.npz` preserves the input NDVI arrays, mask and 2021 classes in
 the external generated dataset; it is not required in the app bundle.
 The `KareliaMac` and `KareliaIOS` Xcode schemes use the same bundled dataset.
-The overview mesh samples the DEM every 800 m; procedural fir trees use the same
-mesh surface for their roots. The renderer samples eligible forest cover across
+The terrain mesh uses the stored 200 m DEM sampling grid; procedural trees and
+nearby ground details use the same triangular surface for their roots. This is
+a surface model and cannot identify individual outcrops or metre-scale relief.
+The renderer samples eligible forest cover across
 the camera's region, including the complete dataset at overview scale, rather
 than restricting trees to one fixed kilometre. It caps each sampling plan at
 120,000 candidate positions and increases spacing as the view expands. At wide
@@ -140,6 +142,18 @@ forest cover inward from class boundaries using interpolated nearby cells.
 Trees remain excluded from non-forest classes, including water and possible
 forest-loss cells. This visual approximation does not change the raster, area
 legend, satellite imagery, or the accuracy of the source boundaries.
+
+At close range the normal imagery layers receive an illustrative generated moss
+and forest-floor texture, and a bounded, world-anchored scatter adds grass,
+shrubs and stones on terrestrial classes. Stumps appear only on the two
+possible-change/open classes; they are fictional decoration and do not verify
+tree felling or any individual feature. Details are hidden on the diagnostic
+change and land-cover layers, and disappear at wide scales. These additions do
+not alter the classification, terrain data or reported percentages. No source
+here maps individual rock outcrops, boulders, shrubs or stumps.
+`ground-moss.png`, `ground-grass-cutout.png` and `ground-shrub-cutout.png`
+were generated for this demo;
+`ground-stone.jpg` is reused from the owner's procedural Zeusus terrain kit.
 
 For this pilot `canopy-density.u8` is aligned with the 50 m land-cover grid.
 It stores a proxy for the share of canopy at least 3 m high: four-by-four

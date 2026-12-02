@@ -257,6 +257,46 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
 [[visible]]
 void treeImpostorSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 0); }
 
+// Fine-scale, illustrative ground variation; the source image remains the
+// colour and geographic reference. Disabled on diagnostic map layers.
+[[visible]]
+void kareliaGroundSurface(realitykit::surface_parameters params) {
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 uv = params.geometry().uv0();
+    half3 base = params.textures().base_color().sample(linear, float2(uv.x, 1.0 - uv.y)).rgb;
+    float2 p = uv * 25000.0;
+    float2 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = fract(sin(dot(i, float2(127.1, 311.7))) * 43758.5453);
+    float b = fract(sin(dot(i + float2(1, 0), float2(127.1, 311.7))) * 43758.5453);
+    float c = fract(sin(dot(i + float2(0, 1), float2(127.1, 311.7))) * 43758.5453);
+    float d = fract(sin(dot(i + float2(1, 1), float2(127.1, 311.7))) * 43758.5453);
+    float noise = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    float fade = 1.0 - smoothstep(0.5, 4.0, params.uniforms().custom_parameter().x);
+    constexpr sampler tiled(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
+    half3 ground = params.textures().custom().sample(tiled, uv * 12000.0).rgb;
+    // The classified overview identifies water, independent of the seasonal
+    // colour of the photograph. The detail is illustrative and local only.
+    half3 cover = params.textures().emissive_color().sample(linear, float2(uv.x, 1.0 - uv.y)).rgb;
+    float water = step(float(cover.r) * 1.4, float(cover.b)) * step(float(cover.g) * 1.12, float(cover.b));
+    float land = 1.0 - water;
+    // Near the camera the 50 m photograph cannot resolve ground detail.
+    // Cross-fade in the illustrative texture; keep the map photograph at scale.
+    half3 localGround = ground * half(1.35);
+    half3 result = mix(base, localGround, half(fade * land * 0.65));
+    params.surface().set_emissive_color(result * half(1.0 + (noise - 0.5) * 0.12 * fade * land));
+}
+
+[[visible]]
+void kareliaPlantSurface(realitykit::surface_parameters params) {
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+    float2 uv = params.geometry().uv0();
+    half4 plant = params.textures().base_color().sample(linear, float2(uv.x, 1.0 - uv.y));
+    if (plant.a < half(0.35)) discard_fragment();
+    params.surface().set_emissive_color(plant.rgb);
+    params.surface().set_opacity(1);
+}
+
 [[visible]]
 void treeImpostorDepthSurface(realitykit::surface_parameters params) { shadeTree(params, 2, 0); }
 

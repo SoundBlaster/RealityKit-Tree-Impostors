@@ -1,6 +1,7 @@
 import SwiftUI
 import RealityKit
 import simd
+import Metal
 
 #if os(macOS)
 import AppKit
@@ -52,6 +53,7 @@ private final class KareliaController: ObservableObject {
     @Published var recentLabel = "Составной слой; даты см. в источниках"
     @Published var selectedCandidate = ""
     @Published var areaPercentages = [Double]()
+    @Published var elevationLabel = ""
     let view: ARView
     let anchor = AnchorEntity(world: .zero)
     let camera = PerspectiveCamera()
@@ -59,7 +61,12 @@ private final class KareliaController: ObservableObject {
     var trees: ModelEntity?
     var treeMaterial: CustomMaterial?
     var atlasScale: Float = 0
-    var terrainMaterials = [UnlitMaterial]()
+    var terrainMaterials = [any RealityKit.Material]()
+    var plantMaterial: CustomMaterial?
+    var shrubMaterial: CustomMaterial?
+    var stoneMaterial: UnlitMaterial?
+    var detailEntities = [ModelEntity]()
+    var detailPlan: KareliaDetailPlan?
     var heightField: KareliaHeightField?
     var landcover: KareliaLandcover?
     var canopyDensity: KareliaCanopyDensity?
@@ -117,7 +124,7 @@ private final class KareliaController: ObservableObject {
             width: manifest.shape[1], height: manifest.shape[0],
             pixels: Array(Data(contentsOf: asset("canopy-density", "u8", subdirectory: "Karelia"))))
         self.manifest = manifest
-        let displayField = try downsample(field)
+        let displayField = field
         self.heightField = displayField
         self.landcover = cover
         areaPercentages = cover.areaPercentages()
@@ -140,9 +147,49 @@ private final class KareliaController: ObservableObject {
         camera.camera.near = 0.01
         camera.camera.far = 5000
         let mesh = try makeTerrain(displayField)
-        terrainMaterials = try ["recent-display", "satellite-display", "candidate-overlay", "cover-map"].map { name in
+        guard let device = MTLCreateSystemDefaultDevice() else { throw NSError(domain: "Metal unavailable", code: 1) }
+        let library = try device.makeDefaultLibrary(bundle: .main)
+        let groundTexture = try TextureResource.load(contentsOf: asset("ground-moss", "png", subdirectory: "Karelia"),
+                                                     options: .init(semantic: .color))
+        let plantTexture = try TextureResource.load(contentsOf: asset("ground-grass-cutout", "png", subdirectory: "Karelia"),
+                                                    options: .init(semantic: .color))
+        let shrubTexture = try TextureResource.load(contentsOf: asset("ground-shrub-cutout", "png", subdirectory: "Karelia"),
+                                                    options: .init(semantic: .color))
+        let stoneTexture = try TextureResource.load(contentsOf: asset("ground-stone", "jpg", subdirectory: "Karelia"),
+                                                    options: .init(semantic: .color))
+        let coverTexture = try TextureResource.load(contentsOf: asset("cover-map", "png", subdirectory: "Karelia"),
+                                                    options: .init(semantic: .color))
+        let plantShader = CustomMaterial.SurfaceShader(named: "kareliaPlantSurface", in: library)
+        var plant = try CustomMaterial(surfaceShader: plantShader, geometryModifier: nil, lightingModel: .unlit)
+        plant.baseColor = .init(tint: .white, texture: .init(plantTexture))
+        plant.blending = .transparent(opacity: .init(floatLiteral: 1))
+        plant.faceCulling = .none
+        plant.writesDepth = true
+        plantMaterial = plant
+        var shrub = plant
+        shrub.baseColor = .init(tint: .white, texture: .init(shrubTexture))
+        shrubMaterial = shrub
+        var stone = UnlitMaterial()
+        #if os(macOS)
+        let stoneTint = PlatformColor(calibratedRed: 0.55, green: 0.57, blue: 0.54, alpha: 1)
+        #else
+        let stoneTint = PlatformColor(red: 0.55, green: 0.57, blue: 0.54, alpha: 1)
+        #endif
+        stone.color = .init(tint: stoneTint, texture: .init(stoneTexture))
+        stone.faceCulling = .none
+        stoneMaterial = stone
+        terrainMaterials = try ["recent-display", "satellite-display", "candidate-overlay", "cover-map"].enumerated().map { index, name -> any RealityKit.Material in
             let texture = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
                                                    options: .init(semantic: .color))
+            if index < 2 {
+                let shader = CustomMaterial.SurfaceShader(named: "kareliaGroundSurface", in: library)
+                var mat = try CustomMaterial(surfaceShader: shader, geometryModifier: nil, lightingModel: .unlit)
+                mat.baseColor = .init(tint: .white, texture: .init(texture))
+                mat.custom.texture = .init(groundTexture)
+                mat.emissiveColor = .init(texture: .init(coverTexture))
+                mat.custom.value = [distance, 0, 0, 0]
+                return mat
+            }
             var mat = UnlitMaterial()
             mat.color = .init(tint: .white, texture: .init(texture))
             return mat
@@ -162,15 +209,6 @@ private final class KareliaController: ObservableObject {
         entity.isEnabled = false
         anchor.addChild(entity)
         updateCamera()
-    }
-
-    private func downsample(_ field: KareliaHeightField) throws -> KareliaHeightField {
-        // The 800 m mesh is for overview. Use this same surface for tree roots.
-        let indicesInSource = Array(Swift.stride(from: 0, to: field.side, by: 4))
-        guard indicesInSource.last == field.side - 1 else { throw NSError(domain: "Unsupported elevation grid", code: 1) }
-        let n = indicesInSource.count
-        let heights = indicesInSource.flatMap { z in indicesInSource.map { x in field.heights[z * field.side + x] } }
-        return try KareliaHeightField(extentMeters: field.extentMeters, side: n, heights: heights)
     }
 
     private func makeTerrain(_ field: KareliaHeightField) throws -> MeshResource {
@@ -202,6 +240,7 @@ private final class KareliaController: ObservableObject {
         guard terrainMaterials.indices.contains(index) else { return }
         layerIndex = index
         terrain?.model?.materials = [terrainMaterials[index]]
+        for entity in detailEntities { entity.isEnabled = index < 2 }
     }
 
     func zoom(_ factor: Float) { distance = max(0.15, min(2400, distance * factor)); updateCamera() }
@@ -248,6 +287,7 @@ private final class KareliaController: ObservableObject {
     private func updateCamera() {
         guard let field = heightField else { return }
         let height = field.elevation(east: targetEast, south: targetSouth) / 100
+        elevationLabel = String(format: "Высота поверхности ≈ %.0f м", height * 100)
         let target = SIMD3<Float>(targetEast / 100, height, targetSouth / 100)
         let position = target + SIMD3<Float>(sin(angle) * distance * 0.78, distance * 0.8,
                                              cos(angle) * distance * 0.78)
@@ -256,6 +296,16 @@ private final class KareliaController: ObservableObject {
                                      centerSouth: targetSouth, distance: distance)
         if plan != forestPlan {
             do { try rebuildTrees(plan: plan) } catch { status = "Ошибка леса: \(error)"; return }
+        }
+        let nextDetailPlan = KareliaDetailPlan(extentMeters: field.extentMeters, centerEast: targetEast,
+                                               centerSouth: targetSouth, distance: distance)
+        if nextDetailPlan != detailPlan {
+            do { try rebuildDetails(plan: nextDetailPlan) } catch { status = "Ошибка деталей: \(error)"; return }
+        }
+        if layerIndex < 2, var material = terrainMaterials[layerIndex] as? CustomMaterial {
+            material.custom.value = [distance, 0, 0, 0]
+            terrainMaterials[layerIndex] = material
+            terrain?.model?.materials = [material]
         }
         trees?.isEnabled = treeCount > 0
         if var material = treeMaterial {
@@ -287,6 +337,83 @@ private final class KareliaController: ObservableObject {
                               max: [Float(plan.maxX + 1) * step + margin, 10, Float(plan.maxZ + 1) * step + margin])
         trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: box))
         forestPlan = plan
+    }
+
+    private func rebuildDetails(plan: KareliaDetailPlan) throws {
+        guard let field = heightField, let cover = landcover else { return }
+        let points = plan.points(in: cover)
+        var created = [ModelEntity]()
+        for kind in KareliaDetailPlan.Kind.allCases {
+            var positions = [SIMD3<Float>](), texcoords = [SIMD2<Float>](), indices = [UInt32]()
+            func triangle(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>,
+                          _ ua: SIMD2<Float> = [0, 0], _ ub: SIMD2<Float> = [1, 0], _ uc: SIMD2<Float> = [0.5, 1]) {
+                let start = UInt32(positions.count)
+                positions.append(contentsOf: [a, b, c]); indices.append(contentsOf: [start, start + 1, start + 2])
+                texcoords.append(contentsOf: [ua, ub, uc])
+            }
+            func card(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>) {
+                triangle(a, b, c, [0, 0], [1, 0], [1, 1])
+                triangle(a, c, d, [0, 0], [1, 1], [0, 1])
+            }
+            for item in points where item.kind == kind {
+                let p = item.position
+                let ground = field.elevation(east: p.x, south: p.y) / 100 + 0.0001
+                let x = p.x / 100, z = p.y / 100
+                let size: Float = (0.45 + item.variant * 0.6) / 100
+                let base = SIMD3<Float>(x, ground, z)
+                switch kind {
+                case .grass, .shrub:
+                    let r = size * (kind == .grass ? 0.8 : 1.2)
+                    let h = size * (kind == .grass ? 0.55 : 1.0)
+                    card(base + [-r, 0, 0], base + [r, 0, 0], base + [r, h, 0], base + [-r, h, 0])
+                    card(base + [0, 0, -r], base + [0, 0, r], base + [0, h, r], base + [0, h, -r])
+                    if kind == .shrub {
+                        let y = h * 0.5
+                        card(base + [-r, y, -r], base + [r, y, -r], base + [r, y, r], base + [-r, y, r])
+                    }
+                case .stone:
+                    let top = base + SIMD3<Float>(0, size * 0.45, 0)
+                    let corners: [SIMD3<Float>] = [[-size, 0, 0], [-size * 0.4, 0, -size * 0.8], [size * 0.55, 0, -size], [size, 0, 0], [size * 0.45, 0, size * 0.65], [-size * 0.7, 0, size * 0.75]]
+                    for i in 0..<corners.count { triangle(base + corners[i], base + corners[(i + 1) % corners.count], top) }
+                case .stump:
+                    let r = size * 0.32, h = size * 0.55
+                    let a = base + SIMD3<Float>(-r, 0, -r), b = base + SIMD3<Float>(r, 0, -r)
+                    let c = base + SIMD3<Float>(r, 0, r), d = base + SIMD3<Float>(-r, 0, r)
+                    let up = SIMD3<Float>(0, h, 0)
+                    for (v, w) in [(a,b), (b,c), (c,d), (d,a)] { triangle(v, w, w + up); triangle(v, w + up, v + up) }
+                    triangle(a + up, b + up, c + up); triangle(a + up, c + up, d + up)
+                }
+            }
+            guard !positions.isEmpty else { continue }
+            var mesh = MeshDescriptor(name: "illustrative-ground-\(kind)")
+            mesh.positions = .init(positions); mesh.textureCoordinates = .init(texcoords); mesh.primitives = .triangles(indices)
+            let rgb: (CGFloat, CGFloat, CGFloat) = switch kind {
+                case .grass: (0.30, 0.39, 0.16)
+                case .shrub: (0.18, 0.28, 0.11)
+                case .stone: (0.46, 0.45, 0.39)
+                case .stump: (0.36, 0.24, 0.14)
+            }
+            #if os(macOS)
+            let color = PlatformColor(calibratedRed: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+            #else
+            let color = PlatformColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1)
+            #endif
+            var fallback = UnlitMaterial(color: color)
+            fallback.faceCulling = .none
+            let material: any RealityKit.Material = switch kind {
+                case .grass: (plantMaterial as (any RealityKit.Material)?) ?? fallback
+                case .shrub: (shrubMaterial as (any RealityKit.Material)?) ?? fallback
+                case .stone: stoneMaterial ?? fallback
+                case .stump: fallback
+            }
+            let entity = ModelEntity(mesh: try MeshResource.generate(from: [mesh]), materials: [material])
+            entity.isEnabled = layerIndex < 2
+            created.append(entity)
+        }
+        for entity in detailEntities { entity.removeFromParent() }
+        detailEntities = created
+        for entity in created { anchor.addChild(entity) }
+        detailPlan = plan
     }
 }
 
@@ -340,6 +467,7 @@ private struct KareliaContentView: View {
         VStack(spacing: 8) {
             KareliaRealityView(view: controller.view).frame(maxWidth: .infinity, maxHeight: .infinity)
             Text(controller.status).font(.caption)
+            Text(controller.elevationLabel).font(.caption).foregroundStyle(.secondary)
             Text(controller.layerIndex == 0
                 ? controller.recentLabel
                 : controller.layerIndex == 3
@@ -384,6 +512,7 @@ private struct KareliaContentView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Источники и ограничения").font(.title2.bold())
                     Text("Спутниковые снимки Sentinel-2: 2025 и 2026; WorldCover: 2021; Copernicus DEM. Деревья созданы процедурно, а изменения леса являются предварительной оценкой.")
+                    Text("Трава, кусты, камни и пни добавлены процедурно для визуализации. Пни не являются обнаруженными объектами или подтверждением вырубки. Рельеф использует данные модели поверхности с шагом 200 м.")
                     Text("Плотность растительности приблизительно основана на Meta/WRI CHMv2 (снимки разных лет, в основном 2010-е), CC BY 4.0, исходные снимки © Vantor: https://registry.opendata.aws/dataforgood-fb-forestsv2/. Это модель высоты крон, а не перепись деревьев; свежие изменения леса в исходных данных могут отсутствовать.")
                     Text("Модель пихты: Fir Tree 01, Rico Cilliers / Poly Haven, CC0. Размер и расположение деревьев сгенерированы для визуализации.")
                     ForEach(controller.manifest?.attribution ?? [], id: \.self) { Text($0).font(.caption) }

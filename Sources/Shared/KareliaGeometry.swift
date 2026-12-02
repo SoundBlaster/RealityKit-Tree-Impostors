@@ -172,3 +172,49 @@ struct KareliaForestPlan: Equatable {
         return result
     }
 }
+
+/// Illustrative ground details, never observations of individual objects.
+struct KareliaDetailPlan: Equatable {
+    enum Kind: Int, CaseIterable { case grass, shrub, stone, stump }
+    struct Point: Equatable { let position: SIMD2<Float>; let kind: Kind; let variant: Float }
+    let extentMeters: Float
+    let gridX: Int, gridZ: Int
+    let visible: Bool
+
+    init(extentMeters: Float, centerEast: Float, centerSouth: Float, distance: Float) {
+        self.extentMeters = extentMeters
+        // Quantization avoids rebuilding when the camera rotates around the same place.
+        gridX = Int(floor(centerEast / 24)); gridZ = Int(floor(centerSouth / 24))
+        visible = distance <= 3
+    }
+
+    func points(in cover: KareliaLandcover) -> [Point] {
+        guard visible else { return [] }
+        let spacing: Float = 6
+        let centerX = Float(gridX) * 24 + 12, centerZ = Float(gridZ) * 24 + 12
+        let firstX = Int(floor((centerX - 120) / spacing)), lastX = Int(ceil((centerX + 120) / spacing))
+        let firstZ = Int(floor((centerZ - 120) / spacing)), lastZ = Int(ceil((centerZ + 120) / spacing))
+        func random(_ x: Int, _ z: Int, _ salt: UInt64) -> Float {
+            var h = UInt64(bitPattern: Int64(x)) &* 0x9E3779B97F4A7C15
+                ^ UInt64(bitPattern: Int64(z)) &* 0xBF58476D1CE4E5B9 ^ salt
+            h = (h ^ (h >> 30)) &* 0xBF58476D1CE4E5B9
+            h = (h ^ (h >> 27)) &* 0x94D049BB133111EB
+            return Float((h ^ (h >> 31)) >> 40) / Float(1 << 24)
+        }
+        var result = [Point]()
+        for z in firstZ...lastZ {
+            for x in firstX...lastX {
+                let east = (Float(x) + random(x, z, 101)) * spacing
+                let south = (Float(z) + random(x, z, 102)) * spacing
+                guard abs(east) < extentMeters / 2, abs(south) < extentMeters / 2 else { continue }
+                let category = cover.value(east: east, south: south)
+                guard [2, 3, 4, 5, 6].contains(category) else { continue }
+                let pick = random(x, z, 103)
+                let kind: Kind = (category == 5 || category == 6) && pick < 0.06 ? .stump
+                    : pick < 0.12 ? .stone : pick < 0.35 ? .shrub : .grass
+                result.append(Point(position: [east, south], kind: kind, variant: random(x, z, 104)))
+            }
+        }
+        return result
+    }
+}

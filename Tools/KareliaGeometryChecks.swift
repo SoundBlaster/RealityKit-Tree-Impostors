@@ -77,6 +77,20 @@ import Foundation
             _ = try KareliaCanopyDensity(extentMeters: 400, width: 1, height: 1, pixels: [101])
             preconditionFailure("invalid density was accepted")
         } catch {}
+        // Details are stable in world space and never appear in water or unknown cells.
+        let detailCover = try KareliaLandcover(extentMeters: 400, width: 2, height: 2, pixels: [2, 1, 5, 0])
+        let detailPlan = KareliaDetailPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 0.25)
+        let details = detailPlan.points(in: detailCover)
+        precondition(!details.isEmpty && details == detailPlan.points(in: detailCover))
+        precondition(details.count < 5_000)
+        precondition(details.allSatisfy { [2, 5].contains(detailCover.value(east: $0.position.x, south: $0.position.y)) })
+        precondition(details.contains { $0.kind == .stump })
+        precondition(details.filter { $0.kind == .stump }.allSatisfy {
+            detailCover.value(east: $0.position.x, south: $0.position.y) == 5
+        })
+        let pannedDetail = KareliaDetailPlan(extentMeters: 400, centerEast: 24, centerSouth: 0, distance: 0.25)
+        precondition(pannedDetail.points(in: detailCover).contains { point in details.contains(point) })
+        precondition(KareliaDetailPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 100).points(in: detailCover).isEmpty)
         print("Karelia geometry: orientation, interpolation, edges and validation verified")
     }
 }
