@@ -11,7 +11,10 @@
 		0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */; };
 		0F4F4784BAFD5A571FE82541 /* terrain_kit.json in Resources */ = {isa = PBXBuildFile; fileRef = 5E26F0E1570E4B9004737E08 /* terrain_kit.json */; };
 		13CE7FC7E259AF058BD46BA5 /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
+		1A87FF3953692BEBB42A8A40 /* KareliaRoadScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85B5846AEE616CD0AFA4CCEB /* KareliaRoadScene.swift */; };
+		1AB99439179141871AD3F900 /* KareliaSettlementModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF5F6E6204E6BB97AA62EA5 /* KareliaSettlementModels.swift */; };
 		1E5AAF2B3C447746C27C43A9 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
+		20AEAD9CE0FC3ED9F131D3B6 /* KareliaSettlementModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACF5F6E6204E6BB97AA62EA5 /* KareliaSettlementModels.swift */; };
 		230A901CB6ADBD934CD6F4DC /* KareliaTree in Resources */ = {isa = PBXBuildFile; fileRef = 0005C9A6F97A499E8DFB6828 /* KareliaTree */; };
 		2856B87E7797D4682AEF8D2A /* source_opacity.png in Resources */ = {isa = PBXBuildFile; fileRef = 29DCDA3C976006C8466AB41E /* source_opacity.png */; };
 		29A51E053DD4A4121022737C /* depth_atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = DB5BE52C7BEA5F90D7AD77D1 /* depth_atlas.png */; };
@@ -24,6 +27,7 @@
 		4151DC1F16D219CBE4D2F308 /* KareliaFlightViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A766C08B200304A73E7D5F42 /* KareliaFlightViewport.swift */; };
 		42A30D497299B6E5C752874C /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
 		491F8378BD425C6ED428D693 /* KareliaSceneryPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81044FA28D22C6CAF29B5638 /* KareliaSceneryPreparation.swift */; };
+		509604600713D8B7BB7204A2 /* KareliaRoadScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 85B5846AEE616CD0AFA4CCEB /* KareliaRoadScene.swift */; };
 		54706C3DBCC036CC3EE87158 /* LandscapeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C5C45980F18DA219E797DE1 /* LandscapeGeometry.swift */; };
 		5C40CB87887BDCF104E42343 /* KareliaDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F41798450CDEF152576E1F /* KareliaDemo.swift */; };
 		5E873964ADB591296671601B /* Karelia in Resources */ = {isa = PBXBuildFile; fileRef = C8C91489180529D3E0C5AD15 /* Karelia */; };
@@ -37,11 +41,14 @@
 		887B08872A90101BF554A1B3 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
 		9E23D85170C8322A2FC39F9C /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
 		A547D3244D8CC979C6AAC338 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
+		AAAE4F3CD82714456E23B998 /* KareliaRoadMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941D978AB284B8AF8FD297FC /* KareliaRoadMap.swift */; };
 		AB468B7228683F6573D3B6E4 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
 		BC4FE7913C540A33121EBBB8 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
 		C1DBB580F3F6070E9DDC1585 /* KareliaFlightCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0B01F398B6B5B3FB6B287A /* KareliaFlightCamera.swift */; };
 		C3082086EC2740B539FB6BF3 /* KareliaTree in Resources */ = {isa = PBXBuildFile; fileRef = 0005C9A6F97A499E8DFB6828 /* KareliaTree */; };
 		C39BA0D1C6F82BB9042D72B0 /* opacity.png in Resources */ = {isa = PBXBuildFile; fileRef = 3B0CB9BB711220490644C073 /* opacity.png */; };
+		CA52C416D6D0EBD3D7A3CD6E /* KareliaRoadMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941D978AB284B8AF8FD297FC /* KareliaRoadMap.swift */; };
+		CD585B6138E44C2ED009752E /* KareliaRoadMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941D978AB284B8AF8FD297FC /* KareliaRoadMap.swift */; };
 		D48F279234A3FDFC0F398FCD /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
 		E52EBAEA0DC4286240EAD76F /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
 		E973465DED0680653065DCA4 /* card_paw.png in Resources */ = {isa = PBXBuildFile; fileRef = 49C6F18AFE62D9D02105D74F /* card_paw.png */; };
@@ -51,6 +58,7 @@
 		F8A6E90FAD832297215F28BD /* KareliaSceneryPreparation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81044FA28D22C6CAF29B5638 /* KareliaSceneryPreparation.swift */; };
 		F96367BBFE3D0D780516BA86 /* ImpostorMobileProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */; };
 		FA6B26DC2D4CD69FC5356D98 /* KareliaFlightViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A766C08B200304A73E7D5F42 /* KareliaFlightViewport.swift */; };
+		FC9E772769C9053A06366D2F /* KareliaRoadMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941D978AB284B8AF8FD297FC /* KareliaRoadMap.swift */; };
 		FCF0A69A5271EC4DF5618AC6 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
 /* End PBXBuildFile section */
 
@@ -67,11 +75,14 @@
 		5E26F0E1570E4B9004737E08 /* terrain_kit.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = terrain_kit.json; sourceTree = "<group>"; };
 		6946BAED32DB388BE3AAB516 /* metadata.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = metadata.png; sourceTree = "<group>"; };
 		81044FA28D22C6CAF29B5638 /* KareliaSceneryPreparation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaSceneryPreparation.swift; sourceTree = "<group>"; };
+		85B5846AEE616CD0AFA4CCEB /* KareliaRoadScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaRoadScene.swift; sourceTree = "<group>"; };
 		8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaGeometry.swift; sourceTree = "<group>"; };
 		8C5C45980F18DA219E797DE1 /* LandscapeGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LandscapeGeometry.swift; sourceTree = "<group>"; };
+		941D978AB284B8AF8FD297FC /* KareliaRoadMap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaRoadMap.swift; sourceTree = "<group>"; };
 		99248021FF95C1F72EE6B241 /* manifest.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = manifest.json; sourceTree = "<group>"; };
 		9F04976554F468D271EB2396 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		A766C08B200304A73E7D5F42 /* KareliaFlightViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaFlightViewport.swift; sourceTree = "<group>"; };
+		ACF5F6E6204E6BB97AA62EA5 /* KareliaSettlementModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaSettlementModels.swift; sourceTree = "<group>"; };
 		B09AD04484876FF1D3CB508A /* TreeImpostorMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TreeImpostorMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B914D83F9062ECAE6D249F15 /* ImpostorMobileProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorMobileProbe.swift; sourceTree = "<group>"; };
 		BE0B01F398B6B5B3FB6B287A /* KareliaFlightCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KareliaFlightCamera.swift; sourceTree = "<group>"; };
@@ -127,6 +138,7 @@
 				05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */,
 				C88CAE1EC5B8A50E02ED554B /* Impostor.metal */,
 				8985720FA39B1C65178B1F90 /* KareliaGeometry.swift */,
+				941D978AB284B8AF8FD297FC /* KareliaRoadMap.swift */,
 			);
 			name = Shared;
 			path = Sources/Shared;
@@ -152,7 +164,9 @@
 				52F41798450CDEF152576E1F /* KareliaDemo.swift */,
 				BE0B01F398B6B5B3FB6B287A /* KareliaFlightCamera.swift */,
 				A766C08B200304A73E7D5F42 /* KareliaFlightViewport.swift */,
+				85B5846AEE616CD0AFA4CCEB /* KareliaRoadScene.swift */,
 				81044FA28D22C6CAF29B5638 /* KareliaSceneryPreparation.swift */,
+				ACF5F6E6204E6BB97AA62EA5 /* KareliaSettlementModels.swift */,
 			);
 			name = KareliaApp;
 			path = Sources/KareliaApp;
@@ -338,6 +352,7 @@
 				88380B2C3CEDF871D596F569 /* Impostor.metal in Sources */,
 				F96367BBFE3D0D780516BA86 /* ImpostorMobileProbe.swift in Sources */,
 				2B4CD27921AFACCDC0EC6F64 /* KareliaGeometry.swift in Sources */,
+				FC9E772769C9053A06366D2F /* KareliaRoadMap.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -351,7 +366,10 @@
 				364661D52F7EBAAD8924A14C /* KareliaFlightCamera.swift in Sources */,
 				FA6B26DC2D4CD69FC5356D98 /* KareliaFlightViewport.swift in Sources */,
 				3DB1390D9C1948DCDAEDF332 /* KareliaGeometry.swift in Sources */,
+				CD585B6138E44C2ED009752E /* KareliaRoadMap.swift in Sources */,
+				1A87FF3953692BEBB42A8A40 /* KareliaRoadScene.swift in Sources */,
 				F8A6E90FAD832297215F28BD /* KareliaSceneryPreparation.swift in Sources */,
+				20AEAD9CE0FC3ED9F131D3B6 /* KareliaSettlementModels.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -365,7 +383,10 @@
 				C1DBB580F3F6070E9DDC1585 /* KareliaFlightCamera.swift in Sources */,
 				4151DC1F16D219CBE4D2F308 /* KareliaFlightViewport.swift in Sources */,
 				F2B541EC59D48E295E22CA34 /* KareliaGeometry.swift in Sources */,
+				CA52C416D6D0EBD3D7A3CD6E /* KareliaRoadMap.swift in Sources */,
+				509604600713D8B7BB7204A2 /* KareliaRoadScene.swift in Sources */,
 				491F8378BD425C6ED428D693 /* KareliaSceneryPreparation.swift in Sources */,
+				1AB99439179141871AD3F900 /* KareliaSettlementModels.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -377,6 +398,7 @@
 				887B08872A90101BF554A1B3 /* Impostor.metal in Sources */,
 				0B8D7AC6FE0B27B42327012F /* ImpostorLab.swift in Sources */,
 				8386CBEAB563AA536A77969E /* KareliaGeometry.swift in Sources */,
+				AAAE4F3CD82714456E23B998 /* KareliaRoadMap.swift in Sources */,
 				54706C3DBCC036CC3EE87158 /* LandscapeGeometry.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

@@ -173,6 +173,7 @@ struct KareliaLandcover {
     let pixels: [UInt8]
 
     var waterline: KareliaWaterline?
+    var roads: KareliaRoadMap?
 
     init(extentMeters: Float, width: Int, height: Int, pixels: [UInt8]) throws {
         guard extentMeters.isFinite, extentMeters > 0, width > 0, height > 0,
@@ -242,7 +243,7 @@ struct KareliaLandcover {
     /// Feather forest boundaries inward while keeping every non-forest class empty.
     /// The caller supplies a world-stable random threshold for each candidate.
     func supportsTree(east: Float, south: Float, threshold: Float) -> Bool {
-        guard value(east: east, south: south) == 2 else { return false }
+        guard value(east: east, south: south) == 2, roads?.occupied(east: east, south: south, margin: 2.5) != true else { return false }
         let x = (east / extentMeters + 0.5) * Float(width) - 0.5
         let z = (south / extentMeters + 0.5) * Float(height) - 0.5
         let x0 = Int(floor(x)), z0 = Int(floor(z))
@@ -625,7 +626,8 @@ struct KareliaDetailPlan: Equatable {
                 let south = (Float(z) + scatterRandom(x, z, 102)) * spacing
                 guard abs(east) < extentMeters / 2, abs(south) < extentMeters / 2 else { continue }
                 let category = cover.value(east: east, south: south)
-                guard [2, 3, 4, 5, 6].contains(category) else { continue }
+                guard [2, 3, 4, 5, 6].contains(category),
+                      cover.roads?.occupied(east: east, south: south, margin: 0.8) != true else { continue }
                 // Sample densely inside thickets while keeping broad gaps in the same clearing.
                 let edge = cover.fringe(east: east, south: south, category: category)
                 let patch = thicket(east, south)

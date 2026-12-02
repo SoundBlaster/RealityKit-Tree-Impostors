@@ -13,6 +13,6 @@ landscape-check:
 # Set KARELIA_CHECK_BIN to a binary path on the selected build volume.
 karelia-check:
 	test -n "$(KARELIA_CHECK_BIN)"
-	swiftc Sources/Shared/KareliaGeometry.swift Sources/KareliaApp/KareliaFlightCamera.swift Tools/KareliaGeometryChecks.swift -o "$(KARELIA_CHECK_BIN)"
+	swiftc Sources/Shared/KareliaGeometry.swift Sources/Shared/KareliaRoadMap.swift Sources/KareliaApp/KareliaFlightCamera.swift Tools/KareliaGeometryChecks.swift -o "$(KARELIA_CHECK_BIN)"
 	"$(KARELIA_CHECK_BIN)"
-	cd Tools/karelia && PYTHONDONTWRITEBYTECODE=1 $(KARELIA_PYTHON) -m unittest -v test_canopy test_landcover test_lake test_relief test_waterline
+	cd Tools/karelia && PYTHONDONTWRITEBYTECODE=1 $(KARELIA_PYTHON) -m unittest -v test_canopy test_landcover test_lake test_relief test_waterline test_transport

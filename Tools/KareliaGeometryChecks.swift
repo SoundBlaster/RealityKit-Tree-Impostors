@@ -102,7 +102,24 @@ private extension KareliaForestPlan {
         print("Point travel: terrain hits, misses, first ridge, inset, zoom distances, centering and the 2 s cap passed")
     }
 
+    static func checkRoadMap() throws {
+        // One 64 m tile with a 6 m wide east-west road through the centre.
+        let bytes: [UInt8] = [75,82,68,49, 1,0,0,0, 1,0,0,0, 0,0,0,0, 1,0, 64,128,192,128,12,1]
+        let roads = try KareliaRoadMap(data: Data(bytes), extent: 64)
+        precondition(roads.occupied(east: 15, south: 2.9, margin: 0))
+        precondition(!roads.occupied(east: -12, south: -3.1, margin: 0))
+        precondition(roads.occupied(east: 0, south: 4, margin: 2))
+        precondition(!roads.occupied(east: 33, south: 0, margin: 2))
+        precondition((try? KareliaRoadMap(data: Data(bytes.dropLast()), extent: 64)) == nil)
+        var cover = try KareliaLandcover(extentMeters: 64, width: 1, height: 1, pixels: [2])
+        cover.roads = roads
+        precondition(!cover.supportsTree(east: 15, south: 0, threshold: 0))
+        precondition(cover.supportsTree(east: 15, south: 12, threshold: 0))
+        print("OSM: centred east/south coordinates, road width, vegetation clearance and truncation passed")
+    }
+
     static func main() throws {
+        try checkRoadMap()
         checkFreeCamera()
         try checkPointTravel()
         var waves = KareliaWaveClock()

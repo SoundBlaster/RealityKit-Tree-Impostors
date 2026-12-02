@@ -99,6 +99,9 @@ private final class KareliaController: ObservableObject {
     var heightField: KareliaHeightField?
     var landcover: KareliaLandcover?
     var canopyDensity: KareliaCanopyDensity?
+    var settlements: KareliaSettlements?
+    private var buildingRoot: Entity?
+    private var roadScene: KareliaRoadScene?
     var manifest: KareliaManifest?
     var targetEast: Float = 0
     var targetSouth: Float = 0
@@ -189,8 +192,13 @@ private final class KareliaController: ObservableObject {
             cells: relief.cells, step: relief.step, heights: readHeights("shore-elevation", side: relief.side))
         shoreInset = inset
         shoreFocus = [relief.focus[0], relief.focus[1]]
-        let cover = try KareliaLandcover(extentMeters: manifest.extentM, width: manifest.shape[1],
+        var cover = try KareliaLandcover(extentMeters: manifest.extentM, width: manifest.shape[1],
             height: manifest.shape[0], pixels: Array(Data(contentsOf: asset("landcover", "u8", subdirectory: "Karelia"))))
+        let roads = try KareliaRoadMap(data: Data(contentsOf: asset("roads","bin",subdirectory: "Karelia")),
+                                       extent: field.extentMeters)
+        cover.roads = roads
+        settlements = try decoder.decode(KareliaSettlements.self,
+            from: Data(contentsOf: asset("settlements","json",subdirectory: "Karelia")))
         let waterMeta = try decoder.decode(WaterlineMetadata.self,
             from: Data(contentsOf: asset("shore-water", "json", subdirectory: "Karelia")))
         guard waterMeta.origin == [inset.origin.x, inset.origin.y], waterMeta.spanM == inset.span else {
@@ -281,6 +289,23 @@ private final class KareliaController: ObservableObject {
             material.custom.value = prototype == .slab ? [0.48, 0.60, 0, 0] : [1, 0.23, 0, 0]
             shoreModels[prototype] = ModelComponent(mesh: model.mesh, materials: [material])
         }
+        var roadMaterial = try CustomMaterial(surfaceShader: .init(named: "kareliaRoadSurface", in: library),
+                                              lightingModel: .unlit)
+        roadMaterial.faceCulling = .none
+        let ribbons = try KareliaRoadScene(data: Data(contentsOf: asset("road-ribbons","bin",subdirectory: "Karelia")),
+                                          material: roadMaterial)
+        roadScene = ribbons
+        anchor.addChild(ribbons.root)
+        let roadOverview = try TextureResource.load(contentsOf: asset("roads-overview","png",subdirectory: "Karelia"),
+                                                     options: .init(semantic: .raw))
+        if let settlements {
+            var building = try CustomMaterial(surfaceShader: .init(named: "kareliaBuildingSurface", in: library),
+                                              lightingModel: .unlit)
+            building.faceCulling = .none
+            let root = try settlements.makeBuildings(terrain: field, material: building)
+            anchor.addChild(root)
+            buildingRoot = root
+        }
         func photographicMaterial(shader name: String, photo: TextureResource, water: TextureResource,
                                   summer: Bool, geometry: CustomMaterial.GeometryModifier? = nil) throws -> CustomMaterial {
             let shader = CustomMaterial.SurfaceShader(named: name, in: library)
@@ -288,6 +313,7 @@ private final class KareliaController: ObservableObject {
             mat.baseColor = .init(tint: .white, texture: .init(photo))
             mat.custom.texture = .init(groundTexture)
             mat.roughness = .init(texture: .init(water))
+            mat.specular = .init(texture: .init(roadOverview))
             if summer {
                 mat.emissiveColor = .init(texture: .init(lakeWaves))
                 mat.metallic = .init(texture: .init(wetlandMask))
@@ -444,6 +470,16 @@ private final class KareliaController: ObservableObject {
     func setFineRelief(_ enabled: Bool) {
         fineReliefEnabled = enabled
         updateCamera()
+    }
+
+    func goToPlace(_ place: KareliaSettlements.Place) {
+        resetFlight()
+        targetEast = place.x
+        targetSouth = place.z
+        angle = .pi / 4
+        distance = place.kind == "town" || place.kind == "city" ? 5 : 2.8
+        selectedCandidate = place.name
+        setLayer(1)
     }
 
     func goToShore() {
@@ -661,6 +697,9 @@ private final class KareliaController: ObservableObject {
                                              cos(angle) * distance * 0.78)
             camera.look(at: target, from: position, relativeTo: nil)
         }
+        buildingRoot?.isEnabled = layerIndex < 2 && distance < 60
+        do { try roadScene?.update(focus: focus, terrain: field, visible: layerIndex < 2 && distance < 60) }
+        catch { status = "Ошибка загрузки дорожной сети"; return }
         let plan = distance <= 80 || flight != nil
             ? KareliaForestPlan.aroundEye(extent: field.extentMeters, eye: position * 100, distance: distance)
             : KareliaForestPlan(extentMeters: field.extentMeters, centerEast: focus.x, centerSouth: focus.y,
@@ -894,6 +933,21 @@ private struct KareliaContentView: View {
             KareliaRealityView(view: controller.view, keyboard: controller.keyboard, look: controller.look,
                               travel: controller.travel)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .topLeading) {
+                    if let places = controller.settlements?.places {
+                        Menu("Поселения") {
+                            ForEach(places) { place in
+                                Button(place.name) { controller.goToPlace(place) }
+                            }
+                        }.fixedSize().padding(8)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if controller.layerIndex < 2 {
+                        Link("© OpenStreetMap", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
+                            .font(.caption2).padding(3).background(.thinMaterial).padding(4)
+                    }
+                }
             #if os(macOS)
             Text("WASD или стрелки — полёт · тяните мышью для обзора · двойной клик — к точке · Q/E — вниз/вверх · Shift — быстрее")
                 .font(.caption).foregroundStyle(.secondary)
@@ -969,6 +1023,8 @@ private struct KareliaContentView: View {
                     Link("Источник ArcticDEM", destination: URL(string: "https://doi.org/10.7910/DVN/3VDC4W")!)
                     Text("Летняя линия воды на участке 2 × 2 км оценена по зелёному и ближнему инфракрасному каналам Sentinel-2 за 28 августа 2026 года. По кромке добавлена визуальная неровность до 1,25 м.")
                     Text("Береговые скалы и валуны расставлены процедурно вдоль границы воды. Сканы Poly Haven (CC0): Coast Land Rocks 02, Boulder 01 и Namaqualand Boulder 05. Авторы — Rob Tuytel, Rico Cilliers, Jenelle van Heerden и Dario Barresi.")
+                    Text("Дороги и поселения — © OpenStreetMap contributors, ODbL 1.0. Асфальт показан серым, грунт и гравий — охрой, неизвестное покрытие — серо-бежевым. Ширина дорог и объёмы домов условны.")
+                    Link("Данные OpenStreetMap и лицензия", destination: URL(string: "https://www.openstreetmap.org/copyright")!)
                     Text("Модель пихты: Fir Tree 01, Rico Cilliers / Poly Haven, CC0. Размер и расположение деревьев сгенерированы для визуализации.")
                     ForEach(controller.manifest?.attribution ?? [], id: \.self) { Text($0).font(.caption) }
                     Button("Закрыть") { controller.showAttribution = false }

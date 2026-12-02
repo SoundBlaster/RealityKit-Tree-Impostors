@@ -413,6 +413,56 @@ void kareliaShoreUV(realitykit::geometry_parameters params) {
     params.geometry().set_custom_attribute(float4(local, 0, 0));
 }
 
+inline half3 regionalRoads(realitykit::surface_parameters params, float2 mapUV, half3 base) {
+    constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+    half3 mask = params.textures().specular().sample(filtered, mapUV).rgb;
+    half place = min(mask.r, min(mask.g, mask.b));
+    half3 road = mix(base, half3(0.36h, 0.32h, 0.25h), saturate(mask.b * 0.85h));
+    road = mix(road, half3(0.60h, 0.40h, 0.19h), saturate(mask.g * 1.4h));
+    road = mix(road, half3(0.65h, 0.67h, 0.66h), saturate(mask.r * 1.6h));
+    return mix(road, half3(1.0h, 0.59h, 0.20h), saturate(place * 1.6h));
+}
+
+[[visible]]
+void kareliaRoadSurface(realitykit::surface_parameters params) {
+    float2 uv = params.geometry().uv0();
+    uint kind = uint(round(uv.x));
+    float lateral = abs(uv.y);
+    float2 world = params.geometry().model_position().xz * 100.0;
+    float footprint = max(length(dfdx(world)),length(dfdy(world)));
+    half3 color;
+    if (kind == 1) color = half3(0.087h,0.095h,0.101h);
+    else if (kind == 2) {
+        float tracks = (1.0-smoothstep(0.07,0.23,abs(lateral-0.47))) *
+                       (1.0-smoothstep(0.35,1.6,footprint));
+        color = mix(half3(0.285h,0.185h,0.090h),half3(0.175h,0.119h,0.069h),half(tracks));
+    } else if (kind == 4) color = half3(0.22h,0.22h,0.20h);
+    else color = half3(0.204h,0.181h,0.146h);
+    float grain = groundVariation(world*0.39).x * (1.0-smoothstep(0.4,2.5,footprint));
+    color = mix(color, half3(0.20h,0.151h,0.098h), half(smoothstep(0.84,1.0,lateral)*0.80));
+    params.surface().set_emissive_color(color * half(1.0+0.3*grain));
+}
+
+[[visible]]
+void kareliaBuildingSurface(realitykit::surface_parameters params) {
+    float2 uv = params.geometry().uv0();
+    float3 pos = params.geometry().model_position();
+    float3 n = normalize(cross(dfdx(pos),dfdy(pos)));
+    half3 color;
+    if (uv.x < 0) {
+        float variant = -uv.x-2.0;
+        color = variant < 0.33 ? half3(0.23h,0.105h,0.060h) :
+                variant < 0.67 ? half3(0.14h,0.18h,0.155h) : half3(0.20h,0.22h,0.24h);
+        if (n.y < 0) n = -n;
+    } else {
+        color = half3(0.49h,0.395h,0.274h);
+        float2 panel = abs(fract((uv-float2(0,1.6))/float2(3.1,3.0))-0.5);
+        if (uv.y>0.7 && panel.x<0.16 && panel.y>0.29) color = half3(0.095h,0.14h,0.15h);
+    }
+    color *= half(0.82+0.24*dot(n,normalize(float3(-0.55,0.8,0.20))));
+    params.surface().set_emissive_color(color);
+}
+
 inline void shadeKarelia(realitykit::surface_parameters params, bool summer, bool shoreInset) {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 uv = params.geometry().uv0();
@@ -424,15 +474,16 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
     float fade = 1.0 - smoothstep(0.5, 4.0, distance);
     float lakeFade = summer ? 1.0 - smoothstep(5.0, 28.0, distance) : 0.0;
     float reliefFade = 1.0 - smoothstep(12.0, 24.0, distance);
-    if (reliefFade == 0.0 && lakeFade == 0.0) {
-        params.surface().set_emissive_color(base);
+    float2 meters = params.geometry().model_position().xz * 100.0;
+    float footprint = max(length(dfdx(meters)), length(dfdy(meters)));
+    float regional = smoothstep(3.0, 20.0, footprint);
+    if (reliefFade == 0.0 && lakeFade == 0.0 && regional >= 1.0) {
+        params.surface().set_emissive_color(regionalRoads(params, mapUV, base));
         return;
     }
     float coverage = float(params.textures().roughness().sample(linear, photoUV).r);
     float water = smoothstep(0.32, 0.70, coverage);
     float land = 1.0 - water;
-    float2 meters = params.geometry().model_position().xz * 100.0;
-    float footprint = max(length(dfdx(meters)), length(dfdy(meters)));
     half3 color = base;
     if (fade * land > 0.0) {
         // Two moss footprints (~8 and ~12 m) on different axes. Bend their UVs
@@ -467,6 +518,7 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
     if (lakeFade * water > 0.0) {
         color = mix(color, summerLake(params, footprint, coverage, base), half(water * lakeFade));
     }
+    if (regional > 0.0) color = mix(color, regionalRoads(params, mapUV, color), half(regional));
     if (settings.x < 0.0) {
         // Ground positions use 100 m units. See KareliaShadowWindow.meters.
         float2 shadowUV = (params.geometry().model_position().xz - settings.yz) * (100.0 / 768.0);

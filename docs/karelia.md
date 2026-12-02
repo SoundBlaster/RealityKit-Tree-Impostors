@@ -34,6 +34,37 @@ previous world-aligned shadow mask within its footprint.
 On iPhone or iPad, drag with one finger to look and tap the on-screen arrows to
 move in the same camera-relative directions. **Обзор** returns to the full map.
 
+## Roads and settlements
+
+Choose **Поселения → Сегежа**, **Надвоицы** or a village to move to its mapped location.
+On the satellite layers, distant views show major roads and settlement symbols. At ground level
+road ribbons follow the mapped centrelines at illustrative widths. Their meshes are split at DEM triangle edges and streamed in 2 km chunks near the camera. Asphalt is dark
+grey, dirt and gravel have warm wheel tracks, other mapped hard surfaces are light grey, and
+unknown surfaces are grey-beige. Tunnels, proposed roads, footpaths and area geometries are
+excluded. Water crossings follow the mapped line at terrain elevation. Bridge decks and
+interchanges have no separate vertical geometry.
+
+The offline Geofabrik extract dated 2026-12-01 contains 4,019 eligible OSM ways intersecting
+the regional square. Of these, 591 are tagged asphalt, 1,135 have a recognised unpaved
+surface, 9 have other recognised hard surfaces and 2,284 have unspecified or unclassified
+surfaces. The 43 named places are mapped OSM nodes. The 7,719 schematic buildings are
+oriented rectangles derived from closed building ways. Dimensions and sites follow their
+footprints; colours, roofs and window patterns are illustrative. Storeys use mapped values
+where available. The source is incomplete, particularly for remote settlements. Buildings and
+roads suppress procedural vegetation locally without changing the land-cover statistics.
+
+The derived database is distributed under ODbL 1.0. The four data files and their source
+are listed in [OSM-LICENSE.txt](../Resources/Karelia/OSM-LICENSE.txt).
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright).
+
+To regenerate, install Python packages `osmium`, `shapely`, `pyproj` and `Pillow`. Use a
+Geofabrik OSM PBF containing the entire region and the existing UTM manifest.
+
+```sh
+python Tools/karelia/build_transport.py northwestern-fed-district-261201.osm.pbf Resources/Karelia \
+  --source https://download.geofabrik.de/russia/northwestern-fed-district/northwestern-fed-district-261201.osm.pbf
+```
+
 ## Evidence and limits
 
 - Copernicus Sentinel-2 L2A scenes from 28 August 2026 (with 29 August S2A
