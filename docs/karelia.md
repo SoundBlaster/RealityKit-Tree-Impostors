@@ -127,9 +127,9 @@ estimated changes, imagery dates, source and resolution.
 `analysis-indices.npz` preserves the input NDVI arrays, mask and 2021 classes in
 the external generated dataset; it is not required in the app bundle.
 The `KareliaMac` and `KareliaIOS` Xcode schemes use the same bundled dataset.
-The terrain mesh uses the stored 200 m DEM sampling grid; procedural trees and
-nearby ground details use the same triangular surface for their roots. This is
-a surface model and cannot identify individual outcrops or metre-scale relief.
+The regional terrain mesh uses the stored 200 m DEM sampling grid. The shoreline
+pilot below replaces part of that mesh at close range. Procedural trees, rocks,
+ground details, shadows and the camera sample the active triangular surface.
 The renderer samples eligible forest cover across
 the camera's region, including the complete dataset at overview scale, rather
 than restricting trees to one fixed kilometre. It caps each sampling plan at
@@ -258,4 +258,57 @@ blender -b --python-exit-code 1 -P Tools/karelia/prepare_shore_scan.py -- \
   /path/to/boulder_01.gltf Resources/Karelia/shore-boulder.usdc 250
 blender -b --python-exit-code 1 -P Tools/karelia/prepare_shore_scan.py -- \
   /path/to/namaqualand_boulder_05.gltf Resources/Karelia/shore-slab.usdc 720
+```
+
+## Shoreline topography pilot
+
+**К берегу** opens the summer shore at 63.93437° N, 34.45746° E. Switch
+**Рельеф 2 м** on and off to compare the same horizontal camera position,
+azimuth and zoom. The camera height follows the active surface. The elevation
+readout reports the grid spacing at the point the camera is looking at.
+
+The inset covers 2 × 2 km in UTM zone 36N. It contains 1,001 × 1,001 height
+samples at 2 m spacing. At close range, 25 tiles replace the corresponding
+10 × 10 cells in the regional mesh. A 100 m transition around the perimeter
+brings the inset onto the regional surface. The tallest and lowest vertices
+of the bundled inset differ by 36.6 m. Imagery and land-cover masks still
+have 50 m pixels. Individual rocks and their positions are illustrative.
+
+The optical stereo mosaic is a digital surface model. The importer subtracts
+the local EGM2008 geoid undulation (15.65–15.68 m) to match the Copernicus
+vertical datum. In forest cells it attenuates crown peaks toward a smoothed local 25th
+percentile within a 30 m radius. It retains at least 35% of each positive
+deviation from this lower surface to preserve rounded hilltops. Terrain below the canopy is an approximation. The regional build
+also recovered 113 missing height samples from the original Copernicus tiles.
+These inland nodes previously contained zeros; their source elevations range
+from 62.5 to 176.2 m.
+
+- Porter et al. (2023), *ArcticDEM, Version 4.1*, Polar Geospatial Center.
+  The app redistributes a reprojected, filtered and edge-blended subset of
+  mosaic tile 35_69_2_1 under CC BY 4.0. Accessed 2026-12-02.
+  [Dataset and citation](https://doi.org/10.7910/DVN/3VDC4W) ·
+  [PGC product guide and licensing](https://www.pgc.umn.edu/guides/stereo-derived-elevation-models/pgc-dem-products-arcticdem-rema-and-earthdem/)
+- The vertical conversion uses the NGA EGM2008 2.5 arc-minute grid distributed
+  by PROJ. [Geoid grid](https://cdn.proj.org/us_nga_egm08_25.tif)
+- Neuenschwander et al. (2025), ICESat-2 ATL08 v7, provides independent
+  laser profiles. On 2026-12-02 the NASA service returned 33 valid terrain
+  estimates centred within the inset, from ground tracks 807 and 952 on
+  February 5 and 14, 2026. We converted heights to EGM2008 and sampled each
+  rendered mesh at the segment centres. Median absolute differences were
+  **0.59 m for the regional grid** and **1.71 m for the inset**. These are
+  100 m winter segments on two tracks, with different acquisition dates and
+  spatial sampling from the optical mosaic. They provide a local cross-check.
+  [ATL08 v7](https://doi.org/10.5067/ATLAS/ATL08.007) ·
+  [NASA segment layer](https://gis.earthdata.nasa.gov/portal/rest/services/C3565574177-NSIDC_CPRD/beta_atl08_100m_land_segment_icesat2_v7/FeatureServer/0)
+
+To rebuild, stage the four output files and copy them together into the bundled
+dataset. The verifier checks both raster checksums, the common grid and datum,
+and every sample along the four outer edges. The optional last command repeats
+the independent profile comparison against the live NASA service.
+
+```sh
+python Tools/karelia/relief.py Resources/Karelia --out /path/to/staged/shore
+cp /path/to/staged/shore/{manifest.json,elevation.f32,shore-relief.json,shore-elevation.f32} Resources/Karelia/
+python Tools/karelia/verify_dataset.py Resources/Karelia
+python Tools/karelia/check_shore_lidar.py Resources/Karelia
 ```

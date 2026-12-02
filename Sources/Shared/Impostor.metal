@@ -331,7 +331,8 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer) {
     float4 settings = params.uniforms().custom_parameter();
     float fade = 1.0 - smoothstep(0.5, 4.0, settings.x);
     float lakeFade = summer ? 1.0 - smoothstep(5.0, 28.0, settings.x) : 0.0;
-    if (fade == 0.0 && lakeFade == 0.0) {
+    float reliefFade = 1.0 - smoothstep(12.0, 24.0, settings.x);
+    if (reliefFade == 0.0 && lakeFade == 0.0) {
         params.surface().set_emissive_color(base);
         return;
     }
@@ -364,6 +365,13 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer) {
             color = mix(color, sedge, smoothstep(0.18h, 0.88h, wetland) * half(fade * land * 0.90));
         }
     }
+    // Preserve the photograph on flat ground; reveal the measured land slope in either grid.
+    float3 position = params.geometry().model_position();
+    float3 normal = cross(dfdx(position), dfdy(position));
+    normal *= rsqrt(max(dot(normal, normal), 1e-20));
+    if (normal.y < 0.0) normal = -normal;
+    float relativeLight = dot(normal, float3(-0.56, 0.808, 0.187)) - 0.808;
+    color *= half(1.0 + reliefFade * land * clamp(relativeLight * 0.7, -0.28, 0.16));
     if (lakeFade * water > 0.0) {
         color = mix(color, summerLake(params, footprint, coverage, base), half(water * lakeFade));
     }

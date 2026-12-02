@@ -21,6 +21,7 @@ from rasterio.windows import Window, from_bounds, transform as window_transform
 from rasterio.warp import Resampling, reproject, transform_bounds
 from affine import Affine
 
+from relief import fill_height_gaps
 from landcover import classify, normalized_difference
 
 LAT, LON, EXTENT_METERS = 63.631949, 33.997222, 100_000
@@ -168,8 +169,7 @@ def main():
                      for lon in range(math.floor(bbox[0]), math.floor(bbox[2])+1)]
         elevation = mosaic(dem_tiles, transform=height_transform, shape=height_shape, bounds=bounds,
                            dtype='float32', resampling=Resampling.bilinear)
-        if not np.isfinite(elevation).all() or np.mean(elevation == 0) > .02:
-            raise RuntimeError('DEM contains too many missing or invalid heights')
+        fill_height_gaps(elevation, bounds, [url for _, url in dem_tiles])
         elevation.astype('<f4').tofile(out / 'elevation.f32')
 
     manifest = {'center': {'lat': LAT, 'lon': LON}, 'crs': CRS, 'bounds_m': bounds,

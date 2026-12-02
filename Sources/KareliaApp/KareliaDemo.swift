@@ -37,6 +37,11 @@ private struct KareliaManifest: Decodable {
 }
 
 private struct TreeManifest: Decodable { let orthoScale: Float }
+private struct ShoreReliefMetadata: Decodable {
+    let column, row, cells, side: Int
+    let step: Float
+    let focus: [Float]
+}
 private struct CanopyMetadata: Decodable { let shape: [Int], boundsM: [Double]; let pixelSizeM: Int }
 private struct Candidate: Decodable { let x: Float, y: Float, pixels: Int, classId: Int; let lat: Double, lon: Double }
 private struct RecentSources: Decodable {
@@ -58,6 +63,11 @@ private final class KareliaController: ObservableObject {
     let anchor = AnchorEntity(world: .zero)
     let camera = PerspectiveCamera()
     var terrain: ModelEntity?
+    var coarseShore: ModelEntity?
+    var fineShoreTiles = [ModelEntity]()
+    var shoreInset: KareliaHeightInset?
+    var shoreFocus = SIMD2<Float>.zero
+    @Published var fineReliefEnabled = true
     var trees: ModelEntity?
     var treeMaterial: CustomMaterial?
     var atlasScale: Float = 0
@@ -108,15 +118,16 @@ private final class KareliaController: ObservableObject {
             from: Data(contentsOf: asset("manifest", "json", subdirectory: "Karelia")))
         guard manifest.heightShape.count == 2, manifest.heightShape[0] == manifest.heightShape[1],
               manifest.shape.count == 2 else { throw NSError(domain: "Invalid raster dimensions", code: 1) }
-        let raw = try Data(contentsOf: asset("elevation", "f32", subdirectory: "Karelia"))
         let side = manifest.heightShape[0]
-        guard side > 1, raw.count == side * side * 4 else { throw NSError(domain: "Invalid elevation bytes", code: 1) }
-        let elevations: [Float] = raw.withUnsafeBytes { bytes in
-            (0..<(side * side)).map { index in
-                Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: index * 4, as: UInt32.self)))
-            }
-        }
-        let field = try KareliaHeightField(extentMeters: manifest.extentM, side: side, heights: elevations)
+        let field = try KareliaHeightField(extentMeters: manifest.extentM, side: side,
+                                            heights: readHeights("elevation", side: side))
+        let relief = try decoder.decode(ShoreReliefMetadata.self,
+            from: Data(contentsOf: asset("shore-relief", "json", subdirectory: "Karelia")))
+        guard relief.focus.count == 2 else { throw CocoaError(.coderInvalidValue) }
+        let inset = try KareliaHeightInset(base: field, column: relief.column, row: relief.row,
+            cells: relief.cells, step: relief.step, heights: readHeights("shore-elevation", side: relief.side))
+        shoreInset = inset
+        shoreFocus = [relief.focus[0], relief.focus[1]]
         let cover = try KareliaLandcover(extentMeters: manifest.extentM, width: manifest.shape[1],
             height: manifest.shape[0], pixels: Array(Data(contentsOf: asset("landcover", "u8", subdirectory: "Karelia"))))
         let canopyMetadata = try decoder.decode(CanopyMetadata.self,
@@ -129,8 +140,7 @@ private final class KareliaController: ObservableObject {
             width: manifest.shape[1], height: manifest.shape[0],
             pixels: Array(Data(contentsOf: asset("canopy-density", "u8", subdirectory: "Karelia"))))
         self.manifest = manifest
-        let displayField = field
-        self.heightField = displayField
+        self.heightField = field
         self.landcover = cover
         areaPercentages = cover.areaPercentages()
         candidates = try decoder.decode([Candidate].self,
@@ -151,7 +161,9 @@ private final class KareliaController: ObservableObject {
         camera.camera.fieldOfViewInDegrees = 45
         camera.camera.near = 0.01
         camera.camera.far = 5000
-        let mesh = try makeTerrain(displayField)
+        let baseStep = field.extentMeters / Float(side - 1)
+        let mesh = try makeTerrain(heights: field.heights, stride: side, origin: SIMD2(repeating: -field.extentMeters / 2),
+            step: baseStep, extent: field.extentMeters, x: 0..<(side-1), z: 0..<(side-1), excluding: inset)
         guard let device = MTLCreateSystemDefaultDevice() else { throw NSError(domain: "Metal unavailable", code: 1) }
         let library = try device.makeDefaultLibrary(bundle: .main)
         let groundTexture = try TextureResource.load(contentsOf: asset("ground-moss", "png", subdirectory: "Karelia"),
@@ -223,6 +235,12 @@ private final class KareliaController: ObservableObject {
         let terrain = ModelEntity(mesh: mesh, materials: [terrainMaterials[0]])
         self.terrain = terrain
         anchor.addChild(terrain)
+        let shoreMesh = try makeTerrain(heights: field.heights, stride: side,
+            origin: SIMD2(repeating: -field.extentMeters / 2), step: baseStep, extent: field.extentMeters,
+            x: inset.column..<(inset.column + inset.cells), z: inset.row..<(inset.row + inset.cells))
+        let coarse = ModelEntity(mesh: shoreMesh, materials: [terrainMaterials[0]])
+        coarseShore = coarse
+        anchor.addChild(coarse)
 
         let tree = try decoder.decode(TreeManifest.self, from: Data(contentsOf: asset("manifest", "json", subdirectory: "KareliaTree")))
         // The fir fixture was prepared at 24% scale; enlarge it for plausible mature trees.
@@ -238,22 +256,35 @@ private final class KareliaController: ObservableObject {
         updateCamera()
     }
 
-    private func makeTerrain(_ field: KareliaHeightField) throws -> MeshResource {
-        let n = field.side
+    private func readHeights(_ name: String, side: Int) throws -> [Float] {
+        let raw = try Data(contentsOf: asset(name, "f32", subdirectory: "Karelia"), options: .mappedIfSafe)
+        guard (2...10_000).contains(side), raw.count == side * side * 4 else { throw CocoaError(.coderInvalidValue) }
+        return raw.withUnsafeBytes { bytes in
+            (0..<(side * side)).map { i in
+                Float(bitPattern: UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: i * 4, as: UInt32.self)))
+            }
+        }
+    }
+
+    // Ranges select cells. Every tile includes its last row and column of vertices.
+    private func makeTerrain(heights: [Float], stride: Int, origin: SIMD2<Float>, step: Float, extent: Float,
+                             x: Range<Int>, z: Range<Int>, excluding hole: KareliaHeightInset? = nil) throws -> MeshResource {
+        let width = x.count + 1, count = width * (z.count + 1)
         var positions = [SIMD3<Float>](), uv = [SIMD2<Float>](), indices = [UInt32]()
-        positions.reserveCapacity(n * n)
-        uv.reserveCapacity(n * n)
-        for z in 0..<n {
-            for x in 0..<n {
-                let u = Float(x) / Float(n - 1), v = Float(z) / Float(n - 1)
-                positions.append([(u - 0.5) * field.extentMeters / 100,
-                                  field.heights[z * n + x] / 100,
-                                  (v - 0.5) * field.extentMeters / 100])
-                uv.append([u, 1 - v])
-                if x < n - 1 && z < n - 1 {
-                    let a = UInt32(z * n + x), b = a + 1, c = a + UInt32(n), d = c + 1
-                    indices += [a, c, b, b, c, d]
-                }
+        positions.reserveCapacity(count)
+        uv.reserveCapacity(count)
+        indices.reserveCapacity(x.count * z.count * 6)
+        for row in z.lowerBound...z.upperBound {
+            for column in x.lowerBound...x.upperBound {
+                let meters = origin + SIMD2(Float(column), Float(row)) * step
+                positions.append([meters.x / 100, heights[row * stride + column] / 100, meters.y / 100])
+                uv.append([0.5 + meters.x / extent, 0.5 - meters.y / extent])
+                guard column < x.upperBound, row < z.upperBound else { continue }
+                if let hole, column >= hole.column, column < hole.column + hole.cells,
+                   row >= hole.row, row < hole.row + hole.cells { continue }
+                let a = UInt32((row - z.lowerBound) * width + column - x.lowerBound)
+                let b = a + 1, c = a + UInt32(width), d = c + 1
+                indices.append(contentsOf: [a, c, b, b, c, d])
             }
         }
         var descriptor = MeshDescriptor(name: "karelia-utm-terrain")
@@ -261,6 +292,52 @@ private final class KareliaController: ObservableObject {
         descriptor.textureCoordinates = .init(uv)
         descriptor.primitives = .triangles(indices)
         return try MeshResource.generate(from: [descriptor])
+    }
+
+    private func updateShoreResolution() throws {
+        guard let inset = shoreInset, let field = heightField else { return }
+        let offset = SIMD2(targetEast, targetSouth) - inset.origin
+        let margin = distance * 135
+        let near = distance <= 24 && offset.x >= -margin && offset.y >= -margin
+            && offset.x <= inset.span + margin && offset.y <= inset.span + margin
+        let active = fineReliefEnabled && near
+        guard active != (field.inset != nil) else { return }
+        if active && fineShoreTiles.isEmpty {
+            // Smaller tile bounds let RealityKit cull geometry outside a close view.
+            var tiles = [ModelEntity]()
+            let last = inset.side - 1, tileCells = 200
+            for row in stride(from: 0, to: last, by: tileCells) {
+                for column in stride(from: 0, to: last, by: tileCells) {
+                    let mesh = try makeTerrain(heights: inset.heights, stride: inset.side,
+                        origin: inset.origin, step: inset.step, extent: field.extentMeters,
+                        x: column..<min(column + tileCells, last), z: row..<min(row + tileCells, last))
+                    tiles.append(ModelEntity(mesh: mesh, materials: [terrainMaterials[layerIndex]]))
+                }
+            }
+            fineShoreTiles = tiles
+            for tile in tiles { anchor.addChild(tile) }
+        }
+        coarseShore?.isEnabled = !active
+        for tile in fineShoreTiles { tile.isEnabled = active }
+        heightField?.inset = active ? inset : nil
+        forestPlan = nil
+        detailPlan = nil
+        shadowWindow = nil
+    }
+
+    func setFineRelief(_ enabled: Bool) {
+        fineReliefEnabled = enabled
+        updateCamera()
+    }
+
+    func goToShore() {
+        targetEast = shoreFocus.x
+        targetSouth = shoreFocus.y
+        angle = .pi / 4
+        distance = 1.25
+        selectedCandidate = ""
+        setLayer(1)
+        updateCamera()
     }
 
     func setLayer(_ index: Int) {
@@ -271,7 +348,8 @@ private final class KareliaController: ObservableObject {
     }
 
     private func updateTerrainMaterial() {
-        if var material = terrainMaterials[layerIndex] as? CustomMaterial {
+        var selected = terrainMaterials[layerIndex]
+        if var material = selected as? CustomMaterial {
             if shadowsEnabled, let window = shadowWindow, let shadowTexture {
                 material.ambientOcclusion = .init(texture: .init(shadowTexture))
                 material.custom.value = [distance, window.origin.x / 100, window.origin.y / 100,
@@ -279,10 +357,11 @@ private final class KareliaController: ObservableObject {
             } else {
                 material.custom.value = [distance, 0, 0, 0]
             }
-            terrain?.model?.materials = [material]
-        } else {
-            terrain?.model?.materials = [terrainMaterials[layerIndex]]
+            selected = material
         }
+        terrain?.model?.materials = [selected]
+        coarseShore?.model?.materials = [selected]
+        for tile in fineShoreTiles { tile.model?.materials = [selected] }
     }
 
     func toggleShadows() {
@@ -332,9 +411,11 @@ private final class KareliaController: ObservableObject {
     func overview() { targetEast = 0; targetSouth = 0; distance = 1600; updateCamera() }
 
     private func updateCamera() {
+        do { try updateShoreResolution() } catch { status = "Ошибка рельефа: \(error)"; return }
         guard let field = heightField else { return }
         let height = field.elevation(east: targetEast, south: targetSouth) / 100
-        elevationLabel = String(format: "Высота поверхности ≈ %.0f м", height * 100)
+        let local = field.inset?.elevation(east: targetEast, south: targetSouth) != nil
+        elevationLabel = String(format: "Высота поверхности ≈ %.0f м · сетка %@", height * 100, local ? "2 м" : "200 м")
         let target = SIMD3<Float>(targetEast / 100, height, targetSouth / 100)
         let position = target + SIMD3<Float>(sin(angle) * distance * 0.78, distance * 0.8,
                                              cos(angle) * distance * 0.78)
@@ -592,6 +673,9 @@ private struct KareliaContentView: View {
                     .toggleStyle(.button).disabled(controller.layerIndex >= 2)
             }.buttonStyle(.bordered)
             HStack {
+                Button("К берегу") { controller.goToShore() }
+                Toggle("Рельеф 2 м", isOn: Binding(get: { controller.fineReliefEnabled }, set: controller.setFineRelief))
+                    .toggleStyle(.button)
                 Button("←") { controller.pan(east: -1, south: 0) }
                 Button("↑") { controller.pan(east: 0, south: -1) }
                 Button("↓") { controller.pan(east: 0, south: 1) }
@@ -614,8 +698,10 @@ private struct KareliaContentView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Источники и ограничения").font(.title2.bold())
                     Text("Спутниковые снимки Sentinel-2: 2025 и 2026; WorldCover: 2021; Copernicus DEM. Деревья созданы процедурно, а изменения леса являются предварительной оценкой.")
-                    Text("Трава, кусты, камни и пни добавлены процедурно для визуализации. Пни не являются обнаруженными объектами или подтверждением вырубки. Рельеф использует данные модели поверхности с шагом 200 м.")
+                    Text("Трава, кусты, камни и пни добавлены процедурно для визуализации. Пни не являются обнаруженными объектами или подтверждением вырубки. Региональная сетка высот имеет шаг 200 м.")
                     Text("Плотность растительности приблизительно основана на Meta/WRI CHMv2 (снимки разных лет, в основном 2010-е), CC BY 4.0, исходные снимки © Vantor: https://registry.opendata.aws/dataforgood-fb-forestsv2/. Это модель высоты крон, а не перепись деревьев; свежие изменения леса в исходных данных могут отсутствовать.")
+                    Text("У берега доступна сетка 2 м из ArcticDEM v4.1, Porter et al. (2023), Polar Geospatial Center, CC BY 4.0. Высоты приведены к EGM2008. Под лесом применён фильтр крон.")
+                    Link("Источник ArcticDEM", destination: URL(string: "https://doi.org/10.7910/DVN/3VDC4W")!)
                     Text("Береговые скалы и валуны расставлены процедурно вдоль границы воды. Сканы Poly Haven (CC0): Coast Land Rocks 02, Boulder 01 и Namaqualand Boulder 05. Авторы — Rob Tuytel, Rico Cilliers, Jenelle van Heerden и Dario Barresi.")
                     Text("Модель пихты: Fir Tree 01, Rico Cilliers / Poly Haven, CC0. Размер и расположение деревьев сгенерированы для визуализации.")
                     ForEach(controller.manifest?.attribution ?? [], id: \.self) { Text($0).font(.caption) }

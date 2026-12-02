@@ -11,6 +11,36 @@ from pyproj import Transformer
 from landcover import all_candidate_components, georeference_candidates
 
 
+def verify_shore_relief(root, manifest, regional):
+    metadata_path, raster_path = root / 'shore-relief.json', root / 'shore-elevation.f32'
+    if metadata_path.exists() != raster_path.exists():
+        raise ValueError('shore raster and metadata must be present together')
+    if not metadata_path.exists():
+        return
+    meta = json.loads(metadata_path.read_text())
+    data = raster_path.read_bytes()
+    if (meta['crs'] != manifest['crs'] or meta['vertical_datum'] != 'EGM2008' or
+            meta['base_sha256'] != manifest['sha256']['elevation.f32'] or
+            hashlib.sha256(data).hexdigest() != meta['sha256']):
+        raise ValueError('shore relief reference or checksum mismatch')
+    side, cells, step = meta['side'], meta['cells'], meta['step']
+    x, y = meta['column'], meta['row']
+    coarse = regional[y:y + cells + 1, x:x + cells + 1]
+    if (min(x, y) < 0 or min(cells, step) <= 0 or side < 2 or coarse.shape != (cells + 1, cells + 1) or
+            (side - 1) * step != cells * manifest['height_step_m'] or len(data) != 4 * side * side):
+        raise ValueError('shore grid does not align with the regional grid')
+    fine = np.frombuffer(data, '<f4').reshape(side, side)
+    if not np.isfinite(fine).all():
+        raise ValueError('shore relief has missing heights')
+    coordinates = np.arange(side) * step
+    knots = np.arange(cells + 1) * manifest['height_step_m']
+    edges = [(fine[0], coarse[0]), (fine[-1], coarse[-1]),
+             (fine[:, 0], coarse[:, 0]), (fine[:, -1], coarse[:, -1])]
+    for edge, values in edges:
+        if not np.allclose(edge, np.interp(coordinates, knots, values), rtol=0, atol=1e-4):
+            raise ValueError('shore mesh has a discontinuous edge')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('dataset', type=Path)
@@ -57,6 +87,9 @@ def main():
     heights = np.fromfile(root / 'elevation.f32', dtype='<f4')
     if heights.size != np.prod(manifest['height_shape']) or not np.isfinite(heights).all():
         raise ValueError('elevation dimensions or values invalid')
+    if (heights <= 0).any():
+        raise ValueError('unexpected zero or negative height in the inland Karelia pilot')
+    verify_shore_relief(root, manifest, heights.reshape(manifest['height_shape']))
     candidates = json.loads((root / 'candidate-centers.json').read_text())
     to_lonlat = Transformer.from_crs(manifest['crs'], 'EPSG:4326', always_xy=True)
     expected_candidates = georeference_candidates(all_candidate_components(raw), manifest['bounds_m'],

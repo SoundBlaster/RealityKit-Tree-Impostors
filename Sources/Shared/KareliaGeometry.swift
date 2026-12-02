@@ -9,6 +9,7 @@ struct KareliaHeightField {
     let extentMeters: Float
     let side: Int
     let heights: [Float]
+    var inset: KareliaHeightInset?
 
     init(extentMeters: Float, side: Int, heights: [Float]) throws {
         guard extentMeters.isFinite, extentMeters > 0, side >= 2, side <= 10_000,
@@ -21,9 +22,14 @@ struct KareliaHeightField {
     }
 
     func elevation(east: Float, south: Float) -> Float {
-        let maxIndex = Float(side - 1)
-        let x = min(max((east / extentMeters + 0.5) * maxIndex, 0), maxIndex)
-        let z = min(max((south / extentMeters + 0.5) * maxIndex, 0), maxIndex)
+        if let inset, let local = inset.elevation(east: east, south: south) { return local }
+        let step = extentMeters / Float(side - 1)
+        return Self.sample(heights, side: side, x: (east + extentMeters / 2) / step,
+                           z: (south + extentMeters / 2) / step)
+    }
+
+    static func sample(_ heights: [Float], side: Int, x: Float, z: Float) -> Float {
+        let x = min(max(x, 0), Float(side - 1)), z = min(max(z, 0), Float(side - 1))
         let ix = min(Int(x), side - 2), iz = min(Int(z), side - 2)
         let u = x - Float(ix), v = z - Float(iz)
         let a = heights[iz * side + ix], b = heights[iz * side + ix + 1]
@@ -31,6 +37,40 @@ struct KareliaHeightField {
         // Match triangles (a,c,b) and (b,c,d) used by the terrain mesh.
         return u + v <= 1 ? a + (b - a) * u + (c - a) * v
             : d + (c - d) * (1 - u) + (b - d) * (1 - v)
+    }
+}
+
+/// The inset starts and ends on regional vertices. Both meshes and all placed objects
+/// use the same two triangle planes in each cell, including the feathered perimeter.
+struct KareliaHeightInset {
+    let column: Int, row: Int, cells: Int, side: Int
+    let origin: SIMD2<Float>
+    let step: Float, span: Float
+    let heights: [Float]
+
+    init(base: KareliaHeightField, column: Int, row: Int, cells: Int, step: Float, heights: [Float]) throws {
+        let baseStep = base.extentMeters / Float(base.side - 1)
+        guard column >= 0, row >= 0, cells > 0, cells < base.side,
+              column < base.side - cells, row < base.side - cells,
+              step.isFinite, step > 0 else { throw CocoaError(.coderInvalidValue) }
+        let ratio = baseStep / step
+        guard ratio >= 1, ratio.rounded() == ratio, ratio * Float(cells) < 10_000 else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        let side = Int(ratio) * cells + 1
+        guard heights.count == side * side, heights.allSatisfy(\.isFinite) else {
+            throw CocoaError(.coderInvalidValue)
+        }
+        self.column = column; self.row = row; self.cells = cells; self.side = side
+        self.step = step; self.span = Float(cells) * baseStep
+        self.origin = SIMD2(Float(column), Float(row)) * baseStep - base.extentMeters / 2
+        self.heights = heights
+    }
+
+    func elevation(east: Float, south: Float) -> Float? {
+        let p = SIMD2(east, south) - origin
+        guard p.x >= 0, p.y >= 0, p.x <= span, p.y <= span else { return nil }
+        return KareliaHeightField.sample(heights, side: side, x: p.x / step, z: p.y / step)
     }
 }
 

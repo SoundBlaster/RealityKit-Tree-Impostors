@@ -19,6 +19,18 @@ private extension KareliaForestPlan {
             _ = try KareliaHeightField(extentMeters: 100, side: 2, heights: [1])
             preconditionFailure("Invalid grid length was accepted")
         } catch {}
+        // One coarse cell is replaced; mesh and placement use the same two triangles per quad.
+        var terrain = try KareliaHeightField(extentMeters: 400, side: 3, heights: Array(repeating: 80, count: 9))
+        let local = try KareliaHeightInset(base: terrain, column: 1, row: 0, cells: 1, step: 100,
+            heights: [80,80,80, 80,98,80, 80,80,80])
+        terrain.inset = local
+        precondition(terrain.elevation(east: 100, south: -100) == 98)
+        precondition(terrain.elevation(east: 50, south: -150) == 80)
+        precondition(terrain.elevation(east: 50, south: -100) == 89)
+        precondition(terrain.elevation(east: 0, south: -100) == 80)
+        precondition(terrain.elevation(east: -10, south: -100) == 80)
+        terrain.inset = nil
+        precondition(terrain.elevation(east: 100, south: -100) == 80)
         let cover = try KareliaLandcover(extentMeters: 100, width: 2, height: 2, pixels: [2, 1, 5, 3])
         precondition(cover.value(east: -25, south: -25) == 2)
         precondition(cover.value(east: 25, south: -25) == 1)

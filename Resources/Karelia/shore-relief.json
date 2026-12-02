@@ -1,0 +1,24 @@
+{
+  "column": 355,
+  "row": 74,
+  "cells": 10,
+  "step": 2,
+  "side": 1001,
+  "focus": [
+    22034.756,
+    -34129.878
+  ],
+  "feather_m": 100,
+  "crs": "EPSG:32636",
+  "vertical_datum": "EGM2008",
+  "source": "https://pgc-opendata-dems.s3.us-west-2.amazonaws.com/arcticdem/mosaics/v4.1/2m/35_69/35_69_2_1_2m_v4.1_dem.tif",
+  "geoid": "https://cdn.proj.org/us_nga_egm08_25.tif",
+  "license": "CC BY 4.0",
+  "valid_fraction": 1.0,
+  "geoid_undulation_m": [
+    15.646655082702637,
+    15.684743881225586
+  ],
+  "base_sha256": "0872a3bb8edbdf6769f0773f1f2e70803e261223fe0f6eb2cc384844a4bfb599",
+  "sha256": "0d68e364c7ae56321dc3b94fc5b2ac284d5dc9e9c995d016be8b05f4a4afd841"
+}

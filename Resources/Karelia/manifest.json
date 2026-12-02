@@ -242,7 +242,7 @@
   "sha256": {
     "satellite.png": "43519e68f483b0b8198e33adcb78fb83506f3f1b049161705fb5ef97990e1ee8",
     "landcover.png": "758f91a7abf652fc5869a2f6debfba55f40043079594d6631d2d4ab000f80167",
-    "elevation.f32": "3aa688ad927744dadd6ad5ec7b6e0606dff6baeefd782e745830701fc8a78824"
+    "elevation.f32": "0872a3bb8edbdf6769f0773f1f2e70803e261223fe0f6eb2cc384844a4bfb599"
   },
   "analysis_indices_sha256": "15ad475d15c214fa9f4c4be776149df3dfc718e55272a570a409aaff27f068c8"
 }
