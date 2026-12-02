@@ -46,6 +46,18 @@ import Foundation
         }
         let boundary = KareliaForestPlan(extentMeters: 100_000, centerEast: 49_900, centerSouth: -49_900, distance: 0.25)
         precondition(boundary.positions(in: forest).allSatisfy { abs($0.x) < 50_000 && abs($0.y) < 50_000 })
+        // Soften a 50 m raster edge without adding trees to water or loss cells.
+        let pixels: [UInt8] = (0..<64).map { $0 % 8 < 4 ? 2 : ($0 % 8 < 6 ? 1 : 5) }
+        let edgeCover = try KareliaLandcover(extentMeters: 400, width: 8, height: 8, pixels: pixels)
+        precondition(edgeCover.supportsTree(east: -30, south: 0, threshold: 0.99))
+        precondition(!edgeCover.supportsTree(east: 5, south: 0, threshold: 0))
+        precondition(!edgeCover.supportsTree(east: 110, south: 0, threshold: 0))
+        precondition(edgeCover.supportsTree(east: -10, south: 0, threshold: 0.1))
+        precondition(!edgeCover.supportsTree(east: -10, south: 0, threshold: 0.9))
+        let edgePlan = KareliaForestPlan(extentMeters: 400, centerEast: 0, centerSouth: 0, distance: 1)
+        let edgePoints = edgePlan.positions(in: edgeCover)
+        precondition(edgePoints.allSatisfy { edgeCover.value(east: $0.x, south: $0.y) == 2 })
+        precondition(edgePoints == edgePlan.positions(in: edgeCover))
         print("Karelia geometry: orientation, interpolation, edges and validation verified")
     }
 }

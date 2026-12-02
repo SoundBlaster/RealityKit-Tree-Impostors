@@ -104,3 +104,8 @@ than restricting trees to one fixed kilometre. It caps each sampling plan at
 scales, the satellite texture represents the forest between sampled trees; this
 is not a complete inventory or a measurement of forest density. Sampling is
 anchored to the world grid, but a scale change can replace the sample set.
+To reduce 50 m raster stair-steps, a deterministic per-tree threshold feathers
+forest cover inward from class boundaries using interpolated nearby cells.
+Trees remain excluded from non-forest classes, including water and possible
+forest-loss cells. This visual approximation does not change the raster, area
+legend, satellite imagery, or the accuracy of the source boundaries.

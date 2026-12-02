@@ -55,6 +55,25 @@ struct KareliaLandcover {
         return pixels[Int(z * Float(height)) * width + Int(x * Float(width))]
     }
 
+    /// Feather forest boundaries inward while keeping every non-forest class empty.
+    /// The caller supplies a world-stable random threshold for each candidate.
+    func supportsTree(east: Float, south: Float, threshold: Float) -> Bool {
+        guard value(east: east, south: south) == 2 else { return false }
+        let x = (east / extentMeters + 0.5) * Float(width) - 0.5
+        let z = (south / extentMeters + 0.5) * Float(height) - 0.5
+        let x0 = Int(floor(x)), z0 = Int(floor(z))
+        let u = x - Float(x0), v = z - Float(z0)
+        func isForest(_ col: Int, _ row: Int) -> Float {
+            let cx = min(max(col, 0), width - 1), cz = min(max(row, 0), height - 1)
+            return pixels[cz * width + cx] == 2 ? 1 : 0
+        }
+        let north = isForest(x0, z0) * (1 - u) + isForest(x0 + 1, z0) * u
+        let south = isForest(x0, z0 + 1) * (1 - u) + isForest(x0 + 1, z0 + 1) * u
+        let coverage = north * (1 - v) + south * v
+        let probability = min(1, max(0, (coverage - 0.5) * 2))
+        return threshold < probability
+    }
+
     /// Percentages of the complete equal-area raster, including unknown cells.
     func areaPercentages() -> [Double] {
         var counts = [Int](repeating: 0, count: 7)
@@ -110,7 +129,7 @@ struct KareliaForestPlan: Equatable {
             for x in minX...maxX {
                 let east = (Float(x) + 0.1 + 0.8 * random(x, z, 1)) * spacingMeters
                 let south = (Float(z) + 0.1 + 0.8 * random(x, z, 2)) * spacingMeters
-                if cover.value(east: east, south: south) == 2 {
+                if cover.supportsTree(east: east, south: south, threshold: random(x, z, 3)) {
                     result.append(SIMD2(east, south))
                 }
             }
