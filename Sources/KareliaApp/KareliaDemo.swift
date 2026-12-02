@@ -239,8 +239,17 @@ private final class KareliaController: ObservableObject {
     func setLayer(_ index: Int) {
         guard terrainMaterials.indices.contains(index) else { return }
         layerIndex = index
-        terrain?.model?.materials = [terrainMaterials[index]]
+        updateTerrainMaterial()
         for entity in detailEntities { entity.isEnabled = index < 2 }
+    }
+
+    private func updateTerrainMaterial() {
+        if var material = terrainMaterials[layerIndex] as? CustomMaterial {
+            material.custom.value = [distance, 0, 0, 0]
+            terrain?.model?.materials = [material]
+        } else {
+            terrain?.model?.materials = [terrainMaterials[layerIndex]]
+        }
     }
 
     func zoom(_ factor: Float) { distance = max(0.15, min(2400, distance * factor)); updateCamera() }
@@ -302,11 +311,7 @@ private final class KareliaController: ObservableObject {
         if nextDetailPlan != detailPlan {
             do { try rebuildDetails(plan: nextDetailPlan) } catch { status = "Ошибка деталей: \(error)"; return }
         }
-        if layerIndex < 2, var material = terrainMaterials[layerIndex] as? CustomMaterial {
-            material.custom.value = [distance, 0, 0, 0]
-            terrainMaterials[layerIndex] = material
-            terrain?.model?.materials = [material]
-        }
+        if layerIndex < 2 { updateTerrainMaterial() }
         trees?.isEnabled = treeCount > 0
         if var material = treeMaterial {
             material.custom.value = [position.x, position.y, position.z, atlasScale]

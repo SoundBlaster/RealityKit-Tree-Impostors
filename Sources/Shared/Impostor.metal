@@ -257,34 +257,53 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
 [[visible]]
 void treeImpostorSurface(realitykit::surface_parameters params) { shadeTree(params, 0, 0); }
 
-// Fine-scale, illustrative ground variation; the source image remains the
-// colour and geographic reference. Disabled on diagnostic map layers.
+// Map-anchored value noise. Interpolating offsets across cells keeps the
+// sampling coordinates and their first derivatives continuous when panning.
+inline float2 groundOffset(uint2 cell) {
+    uint seed = cell.x * 1597334677u ^ cell.y * 3812015801u;
+    seed = (seed ^ (seed >> 16)) * 2246822519u;
+    seed = (seed ^ (seed >> 13)) * 3266489917u;
+    seed ^= seed >> 16;
+    return float2(seed & 65535u, seed >> 16) / 65535.0 - 0.5;
+}
+
+inline float2 groundVariation(float2 p) {
+    uint2 cell = uint2(floor(p));
+    float2 t = fract(p);
+    t = t * t * (3.0 - 2.0 * t);
+    return mix(mix(groundOffset(cell), groundOffset(cell + uint2(1, 0)), t.x),
+               mix(groundOffset(cell + uint2(0, 1)), groundOffset(cell + uint2(1, 1)), t.x), t.y);
+}
+
 [[visible]]
 void kareliaGroundSurface(realitykit::surface_parameters params) {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear);
     float2 uv = params.geometry().uv0();
     half3 base = params.textures().base_color().sample(linear, float2(uv.x, 1.0 - uv.y)).rgb;
-    float2 p = uv * 25000.0;
-    float2 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = fract(sin(dot(i, float2(127.1, 311.7))) * 43758.5453);
-    float b = fract(sin(dot(i + float2(1, 0), float2(127.1, 311.7))) * 43758.5453);
-    float c = fract(sin(dot(i + float2(0, 1), float2(127.1, 311.7))) * 43758.5453);
-    float d = fract(sin(dot(i + float2(1, 1), float2(127.1, 311.7))) * 43758.5453);
-    float noise = mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     float fade = 1.0 - smoothstep(0.5, 4.0, params.uniforms().custom_parameter().x);
-    constexpr sampler tiled(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
-    half3 ground = params.textures().custom().sample(tiled, uv * 12000.0).rgb;
+    if (fade == 0.0) {
+        params.surface().set_emissive_color(base);
+        return;
+    }
     // The classified overview identifies water, independent of the seasonal
     // colour of the photograph. The detail is illustrative and local only.
     half3 cover = params.textures().emissive_color().sample(linear, float2(uv.x, 1.0 - uv.y)).rgb;
     float water = step(float(cover.r) * 1.4, float(cover.b)) * step(float(cover.g) * 1.12, float(cover.b));
     float land = 1.0 - water;
+    // Two moss footprints (~8 and ~12 m) on different axes. Bend their UVs
+    // gradually over ~23 m so neither footprint repeats regularly on its own.
+    float2 variation = groundVariation(uv * 4300.0);
+    float2 fine = uv * 12000.0 + variation * 0.85;
+    float2 turned = float2(0.8 * uv.x - 0.6 * uv.y, 0.6 * uv.x + 0.8 * uv.y);
+    float2 broad = turned * 8150.0 + float2(0.31, 0.73) - variation.yx * 0.65;
+    constexpr sampler tiled(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
+    auto moss = params.textures().custom();
+    half3 ground = mix(moss.sample(tiled, fine).rgb, moss.sample(tiled, broad).rgb,
+                       half(0.5 + 0.72 * variation.x));
     // Near the camera the 50 m photograph cannot resolve ground detail.
     // Cross-fade in the illustrative texture; keep the map photograph at scale.
-    half3 localGround = ground * half(1.35);
-    half3 result = mix(base, localGround, half(fade * land * 0.65));
-    params.surface().set_emissive_color(result * half(1.0 + (noise - 0.5) * 0.12 * fade * land));
+    half3 localGround = ground * half(1.35 + 0.16 * variation.y);
+    params.surface().set_emissive_color(mix(base, localGround, half(fade * land * 0.65)));
 }
 
 [[visible]]

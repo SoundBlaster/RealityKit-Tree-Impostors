@@ -155,6 +155,12 @@ here maps individual rock outcrops, boulders, shrubs or stumps.
 were generated for this demo;
 `ground-stone.jpg` is reused from the owner's procedural Zeusus terrain kit.
 
+The close ground shader samples the same moss tile twice, at roughly 8.3 m
+and 12.3 m per repeat on different axes. A smoothly interpolated offset on
+a 23 m grid shifts the samples and varies their blend weight. All three
+scales use map coordinates so the pattern stays fixed during a flyover.
+The overview samples the satellite image directly.
+
 For this pilot `canopy-density.u8` is aligned with the 50 m land-cover grid.
 It stores a proxy for the share of canopy at least 3 m high: four-by-four
 samples per cell from historical CHMv2, using GDAL nearest-neighbour sampling
