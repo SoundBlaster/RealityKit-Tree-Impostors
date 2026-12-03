@@ -193,7 +193,11 @@ The regional terrain mesh uses the stored 200 m DEM sampling grid. The shoreline
 pilot below replaces part of that mesh at close range. Procedural trees, rocks,
 ground details, shadows and the camera sample the active triangular surface.
 At local flight scales the high-detail fir uses eight fitted strips and blends
-three views from the atlas. Across 390–540 m, a stable per-tree threshold and
+three views from the atlas. When the camera is below the crown centre the
+strips stay vertical and sample the horizon at the observer's azimuth.
+Above the crown centre the facing direction follows the camera elevation.
+The atlas contains no views from underneath the branches.
+Across 390–540 m, a stable per-tree threshold and
 a screen-space dither gradually thin the stand. One site per 16 m cell can
 continue as a single quad with one atlas sample, and one of those sites per
 48 m cell can continue beyond the middle range. The middle band fades out by

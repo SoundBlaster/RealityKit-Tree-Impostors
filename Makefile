@@ -1,4 +1,4 @@
-.PHONY: test landscape-check karelia-check
+.PHONY: test landscape-check karelia-check karelia-shader-check
 KARELIA_PYTHON ?= python3
 
 test:
@@ -9,6 +9,10 @@ landscape-check:
 	test -n "$(LANDSCAPE_CHECK_BIN)"
 	swiftc Sources/macOS/LandscapeGeometry.swift Tools/LandscapeGeometryChecks.swift -o "$(LANDSCAPE_CHECK_BIN)"
 	"$(LANDSCAPE_CHECK_BIN)"
+
+karelia-shader-check:
+	xcrun --sdk iphoneos metal -fsyntax-only Tools/KareliaFirFacingChecks.metal
+	xcrun --sdk macosx metal -fsyntax-only Tools/KareliaFirFacingChecks.metal
 
 # Set KARELIA_CHECK_BIN to a binary path on the selected build volume.
 karelia-check:

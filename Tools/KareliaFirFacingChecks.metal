@@ -1,0 +1,21 @@
+#include "../Sources/Shared/Impostor.metal"
+
+using impostor::kareliaFirFacingVector;
+
+// Camera 2 m from a trunk, below the crown centre. Preserve the bearing
+// and keep the surface and the selected atlas view level with the horizon.
+constant constexpr float3 low = kareliaFirFacingVector(float3(-0.016, -0.051, 0.012));
+static_assert(low.y == 0 && low.x == -0.016f && low.z == 0.012f, "ground-level fir leans");
+
+// Under the crown and at the pivot, the vector needs a defined horizontal
+// bearing so that normalization cannot yield NaN or select a top-down tile.
+constexpr bool hasHorizontalBearing(float3 v) {
+    return v.y == 0 && v.x * v.x + v.z * v.z > 0;
+}
+static_assert(hasHorizontalBearing(kareliaFirFacingVector(float3(0, -0.051, 0))), "below the trunk axis");
+static_assert(hasHorizontalBearing(kareliaFirFacingVector(float3(0))), "camera at the pivot");
+
+constant constexpr float3 elevated = kareliaFirFacingVector(float3(-1, 2, 3));
+static_assert(elevated.x == -1 && elevated.y == 2 && elevated.z == 3, "oblique aerial view changed");
+constant constexpr float3 overhead = kareliaFirFacingVector(float3(0, 3, 0));
+static_assert(overhead.x == 0 && overhead.y == 3 && overhead.z == 0, "overhead view changed");

@@ -90,6 +90,14 @@ inline float3 horizontalRight(float3 direction) {
     return dot(right, right) < 1e-8 ? float3(1, 0, 0) : normalize(right);
 }
 
+constexpr float3 kareliaFirFacingVector(float3 eyeFromCenter) {
+    // The fir atlas covers the upper hemisphere. Below the pivot both the
+    // strip plane and atlas selection must use the same horizontal bearing.
+    if (eyeFromCenter.y > 0.0f) return eyeFromCenter;
+    if (eyeFromCenter.x == 0.0f && eyeFromCenter.z == 0.0f) return float3(0, 0, 1);
+    return float3(eyeFromCenter.x, 0, eyeFromCenter.z);
+}
+
 inline float2 depthReproject(float2 xy, float3 view, int2 tile, float2 rootUV,
                              float centerHeight, texture2d<half> depth, float2 fallback, int iterations) {
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::none);
@@ -183,7 +191,7 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     }
     float3 vector = !karelia && camera.w < 0.0 ? camera.xyz / instanceScale :
         (camera.xyz - origin) / instanceScale - float3(0, centerHeight, 0);
-    float3 dir = normalize(vector);
+    float3 dir = normalize(karelia ? kareliaFirFacingVector(vector) : vector);
     float3 right = cross(float3(0, 1, 0), dir);
     if (dot(right, right) < 1e-8) right = float3(1, 0, 0);
     else right = normalize(right);
@@ -308,7 +316,7 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
         return;
     }
     float3 scale = float3(length(mw[0].xyz), length(mw[1].xyz), length(mw[2].xyz));
-    float3 dir = normalize(towardEye / scale);
+    float3 dir = normalize(kareliaFirFacingVector(towardEye / scale));
     float2 encoded = encode(dir);
     int2 tile = selectNearest(encoded).a;
     auto metadata = params.textures().custom();
