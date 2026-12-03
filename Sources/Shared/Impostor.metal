@@ -577,7 +577,7 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
     if (regional > 0.0 || canopy > 0.0) roads = regionalRoadMask(params, mapUV);
     if (canopy > 0.0) {
         constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
-        half forest = params.textures().clearcoat().sample(filtered, mapUV).r;
+        half forest = params.textures().metallic().sample(filtered, mapUV).g;
         half road = smoothstep(0.0h, 0.25h, max(roads.r, max(roads.g, roads.b)));
         half weight = half(canopy) * forest * (1.0h - road);
         if (weight > 0.0h) {

@@ -216,6 +216,22 @@ private extension KareliaForestPlan {
         print("OSM: centred east/south coordinates, road width, vegetation clearance and truncation passed")
     }
 
+    static func checkOverviewPaging() {
+        let extent: Float = 100_000
+        let initial = KareliaForestPlan(extentMeters: extent, centerEast: 0, centerSouth: 0, distance: 1600)
+        let edge = SIMD3<Float>(49_000, 32_000, -49_000)
+        let full = KareliaForestPlan.aroundEye(extent: extent, eye: edge, distance: 400)
+        precondition(initial == full, "The region-wide forest should remain resident when flying along the map boundary")
+
+        // Two close poses in one altitude band and one spatial cell need exactly one batch.
+        let lowerEye = SIMD3<Float>(edge.x, 12_000, edge.z)
+        let first = KareliaForestPlan.aroundEye(extent: extent, eye: lowerEye, distance: 150)
+        let next = KareliaForestPlan.aroundEye(extent: extent, eye: lowerEye + [5, 80, 5], distance: 151)
+        precondition(first == next, "A small altitude change rebuilt the regional page")
+        let west = KareliaForestPlan.aroundEye(extent: extent, eye: [-49_000, 12000, -49_000], distance: 150)
+        precondition(west != first && west.minX < first.minX, "Partial coverage must still follow the flying camera")
+    }
+
     static func checkForestDuringFlight() throws {
         let extent: Float = 100_000
         let cover = try KareliaLandcover(extentMeters: extent, width: 1, height: 1, pixels: [2])
@@ -295,6 +311,7 @@ private extension KareliaForestPlan {
     }
 
     static func main() async throws {
+        checkOverviewPaging()
         try await checkSceneryRetargeting()
         try checkForestDuringFlight()
         try checkRoadMap()
@@ -351,6 +368,14 @@ private extension KareliaForestPlan {
         let wetland = try classStrip.mask(for: 3)
         let wetlandData = wetland.dataProvider!.data!
         precondition(Array(UnsafeBufferPointer(start: CFDataGetBytePtr(wetlandData), count: 7)) == [0, 0, 0, 255, 0, 0, 0])
+        let vegetation = try classStrip.vegetationMask()
+        let vegetationData = vegetation.dataProvider!.data!
+        let channels = Array(UnsafeBufferPointer(start: CFDataGetBytePtr(vegetationData), count: 7 * 4))
+        precondition(vegetation.bitsPerPixel == 32 && vegetation.bytesPerRow == 7 * 4)
+        for category in 0..<7 {
+            precondition(channels[4 * category] == (category == 3 ? 255 : 0))
+            precondition(channels[4 * category + 1] == (category == 2 ? 255 : 0))
+        }
         let shares = cover.areaPercentages()
         precondition(shares.count == 7 && shares[1] == 25 && shares[2] == 25 && shares[3] == 25 && shares[5] == 25)
         precondition(shares[0] == 0 && shares[4] == 0 && shares[6] == 0)

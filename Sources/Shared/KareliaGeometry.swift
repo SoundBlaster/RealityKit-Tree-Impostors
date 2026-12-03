@@ -229,6 +229,26 @@ struct KareliaLandcover {
         try Self.grayscaleImage(pixels.map { $0 == category ? UInt8(255) : 0 }, width: width, height: height)
     }
 
+    /// Regional mask in raw color channels. R is wetland, G is forest.
+    func vegetationMask() throws -> CGImage {
+        var bytes = Data(count: pixels.count * 4)
+        bytes.withUnsafeMutableBytes { (output: UnsafeMutableRawBufferPointer) in
+            for (index, category) in pixels.enumerated() {
+                let offset = index * 4
+                output[offset] = category == 3 ? 255 : 0
+                output[offset + 1] = category == 2 ? 255 : 0
+                output[offset + 3] = 255
+            }
+        }
+        let format = CGBitmapInfo.byteOrder32Big.union(CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue))
+        guard let provider = CGDataProvider(data: bytes as CFData),
+              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: format,
+                                  provider: provider, decode: nil, shouldInterpolate: true,
+                                  intent: .defaultIntent) else { throw CocoaError(.coderInvalidValue) }
+        return image
+    }
+
     static func grayscaleImage(_ pixels: [UInt8], width: Int, height: Int) throws -> CGImage {
         let values = Data(pixels)
         guard let provider = CGDataProvider(data: values as CFData),
@@ -390,11 +410,16 @@ struct KareliaForestPlan: Equatable {
     /// more than 100 m of prefetched trees beyond the last visible near billboard.
     static func aroundEye(extent: Float, eye: SIMD3<Float>, distance: Float) -> Self {
         let local = usesFlightLOD(distance: distance)
-        let step: Float = local ? 96 : max(120, distance * 32)
+        let range: Float = local ? 3.4 : exp2(ceil(log2(distance) * 2) / 2)
+        // The regional overview is one world-anchored batch. Its grid stays fixed
+        // throughout a zoom band, including while moving towards a point.
+        if !local, range * 200 >= extent / 2 {
+            return Self(extentMeters: extent, centerEast: 0, centerSouth: 0, distance: range)
+        }
+        let step: Float = local ? 96 : max(120, range * 32)
         let center = (SIMD2(eye.x, eye.z) / step).rounded(.toNearestOrAwayFromZero) * step
         return Self(extentMeters: extent, centerEast: center.x, centerSouth: center.y,
-                    distance: local ? 3.4 : exp2(ceil(log2(distance) * 2) / 2),
-                    localLOD: local)
+                    distance: range, localLOD: local)
     }
 
     func distantTiles(extent: Float) -> Set<KareliaForestTile> {

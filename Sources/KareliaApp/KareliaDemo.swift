@@ -287,8 +287,7 @@ private final class KareliaController: ObservableObject {
         let stoneTexture = try TextureResource.load(contentsOf: asset("ground-stone", "jpg", subdirectory: "Karelia"),
                                                     options: .init(semantic: .color))
         let waterMask = try TextureResource(image: cover.mask(for: 1), options: .init(semantic: .raw))
-        let forestMask = try TextureResource(image: cover.mask(for: 2), options: .init(semantic: .raw))
-        let wetlandMask = try TextureResource(image: cover.mask(for: 3), options: .init(semantic: .raw))
+        let vegetation = try TextureResource(image: cover.vegetationMask(), options: .init(semantic: .raw))
         let lakeWaves = try TextureResource.load(contentsOf: asset("lake-waves", "png", subdirectory: "Karelia"),
                                                  options: .init(semantic: .raw, mipmapsMode: .none))
         let plantShader = CustomMaterial.SurfaceShader(named: "kareliaPlantSurface", in: library)
@@ -349,11 +348,10 @@ private final class KareliaController: ObservableObject {
             mat.baseColor = .init(tint: .white, texture: .init(photo))
             mat.custom.texture = .init(groundTexture)
             mat.roughness = .init(texture: .init(water))
-            mat.clearcoat = .init(texture: .init(forestMask))
+            mat.metallic = .init(texture: .init(vegetation))
             mat.specular = .init(texture: .init(roadOverview))
             if summer {
                 mat.emissiveColor = .init(texture: .init(lakeWaves))
-                mat.metallic = .init(texture: .init(wetlandMask))
             }
             return mat
         }
