@@ -463,23 +463,34 @@ struct KareliaForestPlan: Equatable {
         for z in minZ...maxZ {
             if Task.isCancelled { return [] }
             for x in minX...maxX {
-                let east = (Float(x) + 0.1 + 0.8 * scatterRandom(x, z, 1)) * spacingMeters
-                let south = (Float(z) + 0.1 + 0.8 * scatterRandom(x, z, 2)) * spacingMeters
-                if !localLOD, let radius = localRadius {
-                    let normalized = simd_distance(SIMD2(east, south), center) / radius
-                    guard normalized < 1 else { continue }
-                    if normalized > 0.65 {
-                        let t = (normalized - 0.65) / 0.35
-                        let retention = 1 - t * t * (3 - 2 * t)
-                        guard scatterRandom(x, z, 9) < retention else { continue }
-                    }
-                }
-                if let tree = Self.sample(x: x, z: z, position: [east, south], cover: cover, density: density) {
-                    result.append(tree)
-                }
+                Self.appendTrees(x: x, z: z, spacing: spacingMeters, cover: cover, density: density,
+                                 center: center, radius: localLOD ? nil : localRadius, to: &result)
             }
         }
         return result
+    }
+
+    // Both the local page and distant tiles must resolve a site to the same pair of stems.
+    fileprivate static func appendTrees(x: Int, z: Int, spacing: Float, cover: KareliaLandcover,
+                                        density: KareliaCanopyDensity?, center: SIMD2<Float> = .zero,
+                                        radius: Float? = nil, to result: inout [Tree]) {
+        let jitter = SIMD2(scatterRandom(x, z, 1), scatterRandom(x, z, 2))
+        for slot in 0..<2 {
+            let offset = jitter + Float(slot) * 0.5
+            let point = (SIMD2(Float(x), Float(z)) + 0.1 + 0.8 * (offset - floor(offset))) * spacing
+            let seedX = slot == 0 ? x : x + 1_000_003
+            if let radius {
+                let normalized = simd_distance(point, center) / radius
+                guard normalized < 1 else { continue }
+                if normalized > 0.65 {
+                    let t = (normalized - 0.65) / 0.35
+                    guard scatterRandom(seedX, z, 9) < 1 - t * t * (3 - 2 * t) else { continue }
+                }
+            }
+            if let tree = sample(x: seedX, z: z, position: point, cover: cover, density: density) {
+                result.append(tree)
+            }
+        }
     }
 
     fileprivate static func sample(x: Int, z: Int, position: SIMD2<Float>, cover: KareliaLandcover,
@@ -524,11 +535,8 @@ struct KareliaForestTile: Hashable {
                     let mx = bx * 4 + child % 4, mz = bz * 2 + child / 4
                     let site = Int(scatterRandom(mx, mz, 52) * 9)
                     let ix = mx * 3 + site % 3, iz = mz * 3 + site / 3
-                    let point = SIMD2((Float(ix) + 0.1 + 0.8 * scatterRandom(ix, iz, 1)) * 4,
-                                      (Float(iz) + 0.1 + 0.8 * scatterRandom(ix, iz, 2)) * 4)
-                    if let tree = KareliaForestPlan.sample(x: ix, z: iz, position: point, cover: cover, density: density) {
-                        result.append(tree)
-                    }
+                    KareliaForestPlan.appendTrees(x: ix, z: iz, spacing: 4, cover: cover,
+                                                  density: density, to: &result)
                 }
             }
         }

@@ -269,7 +269,7 @@ private extension KareliaForestPlan {
         let middle = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover)
         let horizon = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover)
         let allSites = Set((middle + horizon).map(\.position))
-        precondition(horizon.count == 800 && middle.count == 5600, "Unexpected density on a fully forested tile")
+        precondition(horizon.count == 1600 && middle.count == 11200, "Unexpected density on a fully forested tile")
         precondition(allSites.count == middle.count + horizon.count, "Distant batches duplicate stems")
         print("Flight forest: retained underfoot tiles, extended horizon, unique middle and far stems")
     }
@@ -390,7 +390,7 @@ private extension KareliaForestPlan {
         let forest = try KareliaLandcover(extentMeters: 100_000, width: 2, height: 2, pixels: [2, 2, 2, 1])
         let overview = KareliaForestPlan(extentMeters: 100_000, centerEast: 0, centerSouth: 0, distance: 1600)
         let overviewPoints = overview.positions(in: forest)
-        precondition(!overviewPoints.isEmpty && overviewPoints.count <= 120_000)
+        precondition(!overviewPoints.isEmpty && overviewPoints.count <= 240_000)
         precondition(overviewPoints.contains { $0.x < -40_000 && $0.y < -40_000 })
         precondition(overviewPoints.contains { $0.x > 40_000 && $0.y < -40_000 })
         precondition(overviewPoints.allSatisfy { forest.value(east: $0.x, south: $0.y) == 2 })
@@ -418,7 +418,7 @@ private extension KareliaForestPlan {
         precondition(distances.allSatisfy { $0 < 600 }, "Local tree window must not leave square corners")
         let inner = distances.filter { $0 < 300 }.count
         let outer = distances.filter { $0 > 520 }.count
-        precondition(inner > 16_000 && outer > 20 && outer < inner / 4, "Keep a dense core and taper the rim")
+        precondition(inner > 32_000 && outer > 20 && outer < inner / 4, "Keep a dense core and taper the rim")
         // Flight pages depend only on the eye. A resident tile keeps the same tree identities at each LOD.
         let resident = KareliaForestPlan.aroundEye(extent: 100_000, eye: [0, 60, 0], distance: 1)
         let nudged = KareliaForestPlan.aroundEye(extent: 100_000, eye: [1, 60, 0], distance: 1.05)
