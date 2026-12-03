@@ -38,7 +38,7 @@ On iPhone or iPad, hold a point on the terrain for a third of a second to fly
 straight towards it at the current viewing angle. Keep holding to get closer.
 Lift your finger to stop immediately. Drag with one finger to look. Slide two fingers together to
 strafe or change altitude. Spread them to fly forward along the view direction,
-or pinch them together to fly back. **Карта** opens the map controls,
+or pinch them together to fly back. The initial motion selects pan or zoom until a finger lifts. **Карта** opens the map controls,
 including **Обзор** to return to the full map.
 
 ## Roads and settlements

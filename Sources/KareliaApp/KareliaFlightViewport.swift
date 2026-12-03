@@ -154,7 +154,7 @@ struct KareliaRealityView: NSViewRepresentable {
     }
 }
 #else
-/// One recognizer owns the touches across one-to-two-finger transitions, including a combined pan and pinch.
+/// One recognizer owns the touches across one-to-two-finger transitions, locking two-finger motion to pan or pinch.
 private final class KareliaMapGesture: UIGestureRecognizer {
     var onMotion: ((KareliaTouchNavigation.Motion) -> Void)?
     private var contacts = Set<UITouch>()

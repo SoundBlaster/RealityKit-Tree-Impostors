@@ -66,6 +66,8 @@ struct KareliaTouchNavigation {
         case move(pan: SIMD2<Float>, rangeFactor: Float)
     }
 
+    private enum TwoFingerMode { case pan, pinch }
+    private var twoFingerMode: TwoFingerMode?
     private var previous: [SIMD2<Float>] = []
     private var moving = false
     private(set) var holdDeadline: TimeInterval?
@@ -97,6 +99,7 @@ struct KareliaTouchNavigation {
             holdDeadline = previous.isEmpty && points.count == 1 ? time + 0.33 : nil
             holding = false
             previous = points
+            twoFingerMode = nil
             moving = false
             return motion
         }
@@ -112,8 +115,19 @@ struct KareliaTouchNavigation {
             // A minimum span also keeps crossing fingertips from producing a zoom spike.
             let oldSpan = max(16, simd_distance(previous[0], previous[1]))
             let newSpan = max(16, simd_distance(points[0], points[1]))
-            guard max(simd_length(shift), abs(newSpan - oldSpan)) > (moving ? 0 : 4) else { return nil }
-            motion = .move(pan: SIMD2(shift.x, -shift.y) / viewportSpan, rangeFactor: oldSpan / newSpan)
+            if twoFingerMode == nil {
+                let translation = simd_length(shift)
+                let separation = abs(newSpan - oldSpan)
+                guard max(translation, separation) > 6 else { return nil }
+                twoFingerMode = separation >= translation ? .pinch : .pan
+            }
+            if twoFingerMode == .pinch {
+                guard oldSpan != newSpan else { return nil }
+                motion = .move(pan: .zero, rangeFactor: oldSpan / newSpan)
+            } else {
+                guard shift != .zero else { return nil }
+                motion = .move(pan: SIMD2(shift.x, -shift.y) / viewportSpan, rangeFactor: 1)
+            }
         }
         moving = true
         previous = points

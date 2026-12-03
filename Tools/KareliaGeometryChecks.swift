@@ -50,10 +50,15 @@ private extension KareliaForestPlan {
         // Adding a finger establishes a fresh two-finger baseline.
         precondition(sample([[110, 212], [190, 212]]) == nil)
         precondition(sample([[130, 172], [210, 172]]) == .move(pan: [0.05, 0.1], rangeFactor: 1))
-        // Both centroid and span are independent of UIKit touch enumeration order.
-        precondition(sample([[250, 172], [90, 172]]) == .move(pan: .zero, rangeFactor: 0.5))
-        precondition(sample([[130, 172], [210, 172]]) == .move(pan: .zero, rangeFactor: 2))
-        precondition(sample([[130, 152], [290, 152]]) == .move(pan: [0.1, 0.05], rangeFactor: 0.5))
+        // A pan keeps its mode even when the finger spacing later doubles.
+        precondition(sample([[250, 172], [90, 172]]) == nil)
+        precondition(sample([]) == nil)
+        precondition(sample([[100, 152], [180, 152]]) == nil)
+        // Asymmetric pinch with a drifting midpoint and reversed touch enumeration.
+        precondition(sample([[260, 152], [100, 152]]) == .move(pan: .zero, rangeFactor: 0.5))
+        precondition(sample([[120, 172], [280, 172]]) == nil)
+        precondition(sample([[130, 152], [210, 152]]) == .move(pan: .zero, rangeFactor: 2))
+        precondition(sample([[130, 152], [290, 152]]) == .move(pan: .zero, rangeFactor: 0.5))
         precondition(sample([[130, 152], [290, 152], [210, 52]]) == nil)
         precondition(sample([[130, 152], [210, 52]]) == nil)
         precondition(sample([[130, 172]]) == nil)
