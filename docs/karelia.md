@@ -31,8 +31,10 @@ clock resumes after 0.2 s at rest. A background worker prepares tree instances,
 ground details and shadow masks. While travelling, the renderer reuses the
 previous world-aligned shadow mask within its footprint.
 
-On iPhone or iPad, drag with one finger to look and tap the on-screen arrows to
-move in the same camera-relative directions. **Обзор** returns to the full map.
+On iPhone or iPad, drag with one finger to look. Slide two fingers together to
+strafe or change altitude. Spread them to fly forward along the view direction,
+or pinch them together to fly back. Double-tap the terrain to approach that
+point. **Карта** opens the map controls, including **Обзор** to return to the full map.
 
 ## Roads and settlements
 

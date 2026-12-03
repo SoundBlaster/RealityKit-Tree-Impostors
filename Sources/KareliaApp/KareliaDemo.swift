@@ -658,6 +658,16 @@ private final class KareliaController: ObservableObject {
         pendingLook.add([Float(delta.width), Float(delta.height)], at: ProcessInfo.processInfo.systemUptime)
     }
 
+    #if os(iOS)
+    func moveByTouch(pan: SIMD2<Float>, rangeFactor: Float) {
+        beginFlight()
+        guard let eye = flight?.eye, let field = heightField else { return }
+        flight?.moveByTouch(pan: pan, rangeFactor: rangeFactor,
+                            ground: field.elevation(east: eye.x, south: eye.z))
+        needsFlightUpdate = true
+    }
+    #endif
+
     func fly(_ input: SIMD3<Float>, seconds: Float = 0.25) {
         beginFlight()
         guard let eye = flight?.eye, let field = heightField else { return }
@@ -928,10 +938,24 @@ private struct LandcoverLegend: View {
 private struct KareliaContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var controller = KareliaController()
+    #if os(iOS)
+    @State private var showsControls = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
+
+    private var viewport: some View {
+        #if os(iOS)
+        KareliaRealityView(view: controller.view, keyboard: controller.keyboard, look: controller.look,
+                          travel: controller.travel, move: controller.moveByTouch)
+        #else
+        KareliaRealityView(view: controller.view, keyboard: controller.keyboard, look: controller.look,
+                          travel: controller.travel)
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 8) {
-            KareliaRealityView(view: controller.view, keyboard: controller.keyboard, look: controller.look,
-                              travel: controller.travel)
+            viewport
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .topLeading) {
                     if let places = controller.settlements?.places {
@@ -951,60 +975,26 @@ private struct KareliaContentView: View {
             #if os(macOS)
             Text("WASD или стрелки — полёт · тяните мышью для обзора · двойной клик — к точке · Q/E — вниз/вверх · Shift — быстрее")
                 .font(.caption).foregroundStyle(.secondary)
+            mapControls
             #else
-            Text("Проведите по сцене для обзора · двойной тап — к точке · стрелки — полёт")
-                .font(.caption).foregroundStyle(.secondary)
-            #endif
-            Text(controller.status).font(.caption)
-            Text(controller.elevationLabel).font(.caption).foregroundStyle(.secondary)
-            Text(controller.layerIndex == 0
-                ? controller.recentLabel
-                : controller.layerIndex == 3
-                ? "Синий — вода, зелёный — лес, фиолетовый — заболоченные земли (WorldCover 2021)."
-                : controller.layerIndex == 2
-                ? "Оранжевый — возможное изменение 2025–2026; жёлтый — отличие от 2021. Требуется проверка."
-                : "Спутниковый снимок: 28–29 августа 2026.")
-                .font(.caption).foregroundStyle(.secondary)
-            if controller.layerIndex == 2 || controller.layerIndex == 3 {
-                LandcoverLegend(percentages: controller.areaPercentages, changesOnly: controller.layerIndex == 2)
-            }
-            if !controller.selectedCandidate.isEmpty {
-                Text(controller.selectedCandidate).font(.caption).textSelection(.enabled)
-            }
-            HStack {
-                Button("Обзор") { controller.overview() }
-                Button("К деревьям") { controller.nearTrees() }
-                Button("−") { controller.zoom(2) }
-                Button("+") { controller.zoom(0.5) }
-                Button("↻") { controller.rotate() }
-                Toggle("Тени", isOn: Binding(get: { controller.shadowsEnabled }, set: { _ in controller.toggleShadows() }))
-                    .toggleStyle(.button).disabled(controller.layerIndex >= 2)
-            }.buttonStyle(.bordered)
-            HStack {
-                Button("К берегу") { controller.goToShore() }
-                Toggle("Рельеф 2 м", isOn: Binding(get: { controller.fineReliefEnabled }, set: controller.setFineRelief))
-                    .toggleStyle(.button)
-                Button("←") { controller.fly([-1, 0, 0]) }
-                Button("↑") { controller.fly([0, 0, 1]) }
-                Button("↓") { controller.fly([0, 0, -1]) }
-                Button("→") { controller.fly([1, 0, 0]) }
-            }.buttonStyle(.bordered)
-            Picker("Слой", selection: Binding(get: { controller.layerIndex }, set: { controller.setLayer($0) })) {
-                Text("Ноябрь").tag(0)
-                Text("Лето").tag(1)
-                Text("Изменения").tag(2)
-                Text("Покров").tag(3)
-            }.pickerStyle(.segmented)
-            HStack {
-                Button("Следующий участок") { controller.nextCandidate() }
-                    .disabled(controller.candidates.isEmpty)
-                if controller.layerIndex == 1 {
-                    Toggle("Берег 10 м", isOn: Binding(get: { controller.detailedShoreEnabled },
-                                                       set: controller.setDetailedShore)).toggleStyle(.button)
+            HStack(spacing: 12) {
+                if controller.heightField == nil {
+                    Text(controller.status).font(.caption)
+                } else {
+                    Text("1 палец — обзор · 2 — сдвиг\nЩипок — масштаб · двойной тап — перелёт")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Toggle("Дальний лес", isOn: $controller.showDistantForest).toggleStyle(.button)
-                Button("Источники") { controller.showAttribution = true }
-            }.padding(.bottom, 4)
+                Spacer(minLength: 0)
+                Button { showsControls.toggle() } label: {
+                    Label("Карта", systemImage: showsControls ? "chevron.down" : "slider.horizontal.3")
+                }.buttonStyle(.bordered)
+            }.padding(.horizontal, 12)
+            if showsControls {
+                ScrollView { VStack(spacing: 8) { mapControls }.padding(.horizontal, 8) }
+                    .frame(maxHeight: verticalSizeClass == .compact ? 125 : 210)
+                    .controlSize(.small)
+            }
+            #endif
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active { controller.keyboard.stop() }
@@ -1031,5 +1021,58 @@ private struct KareliaContentView: View {
                 }.padding()
             }.frame(minWidth: 300, minHeight: 300)
         }
+    }
+
+    @ViewBuilder private var mapControls: some View {
+        Text(controller.status).font(.caption)
+        Text(controller.elevationLabel).font(.caption).foregroundStyle(.secondary)
+        Text(controller.layerIndex == 0
+            ? controller.recentLabel
+            : controller.layerIndex == 3
+            ? "Синий — вода, зелёный — лес, фиолетовый — заболоченные земли (WorldCover 2021)."
+            : controller.layerIndex == 2
+            ? "Оранжевый — возможное изменение 2025–2026; жёлтый — отличие от 2021. Требуется проверка."
+            : "Спутниковый снимок: 28–29 августа 2026.")
+            .font(.caption).foregroundStyle(.secondary)
+        if controller.layerIndex == 2 || controller.layerIndex == 3 {
+            LandcoverLegend(percentages: controller.areaPercentages, changesOnly: controller.layerIndex == 2)
+        }
+        if !controller.selectedCandidate.isEmpty {
+            Text(controller.selectedCandidate).font(.caption).textSelection(.enabled)
+        }
+        HStack {
+            Button("Обзор") { controller.overview() }
+            Button("К деревьям") { controller.nearTrees() }
+            Button("−") { controller.zoom(2) }
+            Button("+") { controller.zoom(0.5) }
+            Button("↻") { controller.rotate() }
+            Toggle("Тени", isOn: Binding(get: { controller.shadowsEnabled }, set: { _ in controller.toggleShadows() }))
+                .toggleStyle(.button).disabled(controller.layerIndex >= 2)
+        }.buttonStyle(.bordered)
+        HStack {
+            Button("К берегу") { controller.goToShore() }
+            Toggle("Рельеф 2 м", isOn: Binding(get: { controller.fineReliefEnabled }, set: controller.setFineRelief))
+                .toggleStyle(.button)
+            Button("←") { controller.fly([-1, 0, 0]) }
+            Button("↑") { controller.fly([0, 0, 1]) }
+            Button("↓") { controller.fly([0, 0, -1]) }
+            Button("→") { controller.fly([1, 0, 0]) }
+        }.buttonStyle(.bordered)
+        Picker("Слой", selection: Binding(get: { controller.layerIndex }, set: { controller.setLayer($0) })) {
+            Text("Ноябрь").tag(0)
+            Text("Лето").tag(1)
+            Text("Изменения").tag(2)
+            Text("Покров").tag(3)
+        }.pickerStyle(.segmented)
+        HStack {
+            Button("Следующий участок") { controller.nextCandidate() }
+                .disabled(controller.candidates.isEmpty)
+            if controller.layerIndex == 1 {
+                Toggle("Берег 10 м", isOn: Binding(get: { controller.detailedShoreEnabled },
+                                                   set: controller.setDetailedShore)).toggleStyle(.button)
+            }
+            Toggle("Дальний лес", isOn: $controller.showDistantForest).toggleStyle(.button)
+            Button("Источники") { controller.showAttribution = true }
+        }.padding(.bottom, 4)
     }
 }

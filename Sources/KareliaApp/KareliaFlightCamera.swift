@@ -34,6 +34,48 @@ struct KareliaFlightCamera {
     mutating func clearGround(at elevation: Float) {
         eye.y = max(eye.y, elevation + 1.7)
     }
+
+    /// Pan in metres at the current viewing scale. A pinch dollies along the view ray.
+    mutating func moveByTouch(pan: SIMD2<Float>, rangeFactor: Float, ground: Float) {
+        let range = min(240_000, max(4, (eye.y - ground) / max(0.35, -forward.y)))
+        let right = SIMD3<Float>(cos(yaw), 0, sin(yaw))
+        eye += (right * pan.x + SIMD3(0, pan.y, 0) + forward * (1 - rangeFactor)) * range
+    }
+}
+
+/// A new contact count resets the baseline, so touching down or lifting one finger never moves the camera.
+struct KareliaTouchNavigation {
+    enum Motion: Equatable {
+        case look(SIMD2<Float>)
+        case move(pan: SIMD2<Float>, rangeFactor: Float)
+    }
+
+    private var previous: [SIMD2<Float>] = []
+    private var moving = false
+
+    mutating func sample(_ points: [SIMD2<Float>], viewportSpan: Float) -> Motion? {
+        guard points.count == previous.count, (1...2).contains(points.count), viewportSpan > 0 else {
+            previous = points
+            moving = false
+            return nil
+        }
+        let first = points[0] - previous[0]
+        let motion: Motion
+        if points.count == 1 {
+            guard simd_length(first) > (moving ? 0 : 4) else { return nil }
+            motion = .look(first)
+        } else {
+            let shift = (first + (points[1] - previous[1])) / 2
+            // A minimum span also keeps crossing fingertips from producing a zoom spike.
+            let oldSpan = max(16, simd_distance(previous[0], previous[1]))
+            let newSpan = max(16, simd_distance(points[0], points[1]))
+            guard max(simd_length(shift), abs(newSpan - oldSpan)) > (moving ? 0 : 4) else { return nil }
+            motion = .move(pan: SIMD2(shift.x, -shift.y) / viewportSpan, rangeFactor: oldSpan / newSpan)
+        }
+        moving = true
+        previous = points
+        return motion
+    }
 }
 
 /// A close oblique view of a terrain point, ending in the same freely movable camera.

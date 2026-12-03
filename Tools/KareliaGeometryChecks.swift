@@ -9,6 +9,41 @@ private extension KareliaForestPlan {
 }
 
 @main struct KareliaGeometryChecks {
+    static func checkTouchNavigation() {
+        var touch = KareliaTouchNavigation()
+        func sample(_ points: [SIMD2<Float>]) -> KareliaTouchNavigation.Motion? {
+            touch.sample(points, viewportSpan: 400)
+        }
+
+        // Touch-down and tap jitter leave double-tap picking available.
+        precondition(sample([[100, 200]]) == nil)
+        precondition(sample([[102, 201]]) == nil)
+        precondition(sample([[110, 212]]) == .look([10, 12]))
+        // Adding a finger establishes a fresh two-finger baseline.
+        precondition(sample([[110, 212], [190, 212]]) == nil)
+        precondition(sample([[130, 172], [210, 172]]) == .move(pan: [0.05, 0.1], rangeFactor: 1))
+        // Both centroid and span are independent of UIKit touch enumeration order.
+        precondition(sample([[250, 172], [90, 172]]) == .move(pan: .zero, rangeFactor: 0.5))
+        precondition(sample([[130, 172], [210, 172]]) == .move(pan: .zero, rangeFactor: 2))
+        precondition(sample([[130, 152], [290, 152]]) == .move(pan: [0.1, 0.05], rangeFactor: 0.5))
+        precondition(sample([[130, 152], [290, 152], [210, 52]]) == nil)
+        precondition(sample([[130, 152], [210, 52]]) == nil)
+        precondition(sample([[130, 172]]) == nil)
+        precondition(sample([[129, 172]]) == nil)
+        precondition(sample([]) == nil)
+        precondition(sample([[300, 10]]) == nil)
+
+        var camera = KareliaFlightCamera(eye: [0, 150, 0], direction: [0, -1, -1])
+        let start = camera.eye
+        camera.moveByTouch(pan: .zero, rangeFactor: 0.5, ground: 50)
+        precondition(simd_distance(camera.eye, [0, 100, -50]) < 0.001)
+        camera.moveByTouch(pan: .zero, rangeFactor: 2, ground: 50)
+        precondition(simd_distance(camera.eye, start) < 0.001)
+        camera.moveByTouch(pan: [0.1, 0.2], rangeFactor: 1, ground: 50)
+        precondition(camera.eye.x > start.x && camera.eye.y > start.y && camera.eye.z == start.z)
+        print("Touch camera: tap slop, finger transitions, pan, pinch and camera-relative travel passed")
+    }
+
     static func checkFreeCamera() {
         precondition(FlightKey.axes(for: [.w]) == FlightKey.axes(for: [.up]))
         precondition(FlightKey.axes(for: [.s]) == -FlightKey.axes(for: [.up]))
@@ -121,6 +156,7 @@ private extension KareliaForestPlan {
     static func main() throws {
         try checkRoadMap()
         checkFreeCamera()
+        checkTouchNavigation()
         try checkPointTravel()
         var waves = KareliaWaveClock()
         waves.advance(by: 2)

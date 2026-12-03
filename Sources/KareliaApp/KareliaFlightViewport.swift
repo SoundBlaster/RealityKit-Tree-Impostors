@@ -1,5 +1,8 @@
 import SwiftUI
 import RealityKit
+#if os(iOS)
+import UIKit.UIGestureRecognizerSubclass
+#endif
 
 private extension FlightKey {
     #if os(macOS)
@@ -151,6 +154,55 @@ struct KareliaRealityView: NSViewRepresentable {
     }
 }
 #else
+/// One recognizer owns the touches across one-to-two-finger transitions, including a combined pan and pinch.
+private final class KareliaMapGesture: UIGestureRecognizer {
+    var onMotion: ((KareliaTouchNavigation.Motion) -> Void)?
+    private var contacts = Set<UITouch>()
+    private var navigation = KareliaTouchNavigation()
+
+    private func sample() {
+        guard let view else { return }
+        let points = contacts.map { touch in
+            let position = touch.location(in: view)
+            return SIMD2(Float(position.x), Float(position.y))
+        }
+        guard let motion = navigation.sample(points, viewportSpan: Float(min(view.bounds.width, view.bounds.height)))
+        else { return }
+        state = state == .possible ? .began : .changed
+        onMotion?(motion)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        contacts.formUnion(touches)
+        sample()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        sample()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        sample()
+        contacts.subtract(touches)
+        if contacts.isEmpty { state = state == .possible ? .failed : .ended }
+        else { sample() }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        state = state == .possible ? .failed : .cancelled
+    }
+
+    override func reset() {
+        super.reset()
+        contacts.removeAll()
+        navigation = KareliaTouchNavigation()
+    }
+}
+
 final class KareliaKeyboardView: ARView {
     var flightInput: KareliaFlightInput?
     override var canBecomeFirstResponder: Bool { true }
@@ -202,19 +254,22 @@ struct KareliaRealityView: UIViewRepresentable {
     let keyboard: KareliaFlightInput
     let look: (CGSize) -> Void
     let travel: (CGPoint) -> Void
+    let move: (SIMD2<Float>, Float) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> ARView {
         (view as? KareliaKeyboardView)?.flightInput = keyboard
+        view.isMultipleTouchEnabled = true
+        context.coordinator.doubleTap.require(toFail: context.coordinator.navigation)
         view.addGestureRecognizer(context.coordinator.doubleTap)
-        view.addGestureRecognizer(context.coordinator.drag)
+        view.addGestureRecognizer(context.coordinator.navigation)
         return view
     }
     func updateUIView(_ view: ARView, context: Context) {}
     static func dismantleUIView(_ view: ARView, coordinator: Coordinator) {
         coordinator.viewport.keyboard.stop()
         view.removeGestureRecognizer(coordinator.doubleTap)
-        view.removeGestureRecognizer(coordinator.drag)
+        view.removeGestureRecognizer(coordinator.navigation)
         (view as? KareliaKeyboardView)?.flightInput = nil
     }
 
@@ -232,17 +287,22 @@ struct KareliaRealityView: UIViewRepresentable {
             viewport.travel(tap.location(in: viewport.view))
         }
 
-        lazy var drag = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        fileprivate lazy var navigation: KareliaMapGesture = {
+            let gesture = KareliaMapGesture(target: nil, action: nil)
+            gesture.onMotion = { [weak self] motion in
+                guard let self else { return }
+                if !viewport.view.isFirstResponder { viewport.view.becomeFirstResponder() }
+                switch motion {
+                case .look(let delta):
+                    viewport.look(CGSize(width: CGFloat(delta.x), height: CGFloat(delta.y)))
+                case .move(let pan, let rangeFactor):
+                    viewport.move(pan, rangeFactor)
+                }
+            }
+            return gesture
+        }()
 
         init(_ viewport: KareliaRealityView) { self.viewport = viewport }
-
-        @objc private func pan(_ gesture: UIPanGestureRecognizer) {
-            let view = viewport.view
-            if gesture.state == .began { view.becomeFirstResponder() }
-            let delta = gesture.translation(in: view)
-            gesture.setTranslation(.zero, in: view)
-            if delta != .zero { viewport.look(CGSize(width: delta.x, height: delta.y)) }
-        }
     }
 }
 #endif
