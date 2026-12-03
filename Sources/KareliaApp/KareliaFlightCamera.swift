@@ -35,6 +35,19 @@ struct KareliaFlightCamera {
         eye.y = max(eye.y, elevation + 1.7)
     }
 
+    /// Dolly towards a fixed terrain hit, preserving the orientation and slowing near the ground.
+    mutating func approach(_ target: SIMD3<Float>, seconds: Float, terrain: KareliaHeightField) {
+        guard seconds.isFinite, seconds > 0 else { return }
+        let edge = terrain.extentMeters / 2
+        let destination = SIMD3(simd_clamp(target.x, -edge, edge), target.y,
+                                simd_clamp(target.z, -edge, edge))
+        // Cover the same fraction of the remaining ray at any display rate.
+        // Bound a single advance if rendering stalls or resumes after an interruption.
+        let fraction = -expm1(-1.2 * min(seconds, 0.1))
+        eye += (destination - eye) * fraction
+        clearGround(at: terrain.elevation(east: eye.x, south: eye.z))
+    }
+
     /// Pan in metres at the current viewing scale. A pinch dollies along the view ray.
     mutating func moveByTouch(pan: SIMD2<Float>, rangeFactor: Float, ground: Float) {
         let range = min(240_000, max(4, (eye.y - ground) / max(0.35, -forward.y)))
@@ -43,26 +56,56 @@ struct KareliaFlightCamera {
     }
 }
 
-/// A new contact count resets the baseline, so touching down or lifting one finger never moves the camera.
+/// A one-finger sequence selects one action. Changes in contact count reset the motion baseline.
 struct KareliaTouchNavigation {
     enum Motion: Equatable {
+        case travel(SIMD2<Float>)
+        case beginApproach(SIMD2<Float>)
+        case endApproach
         case look(SIMD2<Float>)
         case move(pan: SIMD2<Float>, rangeFactor: Float)
     }
 
     private var previous: [SIMD2<Float>] = []
     private var moving = false
+    private(set) var holdDeadline: TimeInterval?
+    private var holding = false
 
-    mutating func sample(_ points: [SIMD2<Float>], viewportSpan: Float) -> Motion? {
-        guard points.count == previous.count, (1...2).contains(points.count), viewportSpan > 0 else {
+    mutating func beginHold(at point: SIMD2<Float>) -> Motion? {
+        guard holdDeadline != nil else { return nil }
+        holdDeadline = nil
+        holding = true
+        return .beginApproach(point)
+    }
+
+    mutating func cancel() -> Motion? {
+        let motion: Motion? = holding ? .endApproach : nil
+        self = Self()
+        return motion
+    }
+
+    mutating func sample(_ points: [SIMD2<Float>], viewportSpan: Float, at time: TimeInterval) -> Motion? {
+        if points.count != previous.count {
+            let motion: Motion?
+            if holding {
+                motion = .endApproach
+            } else if points.isEmpty, let deadline = holdDeadline, time < deadline, let origin = previous.first {
+                motion = .travel(origin)
+            } else {
+                motion = nil
+            }
+            holdDeadline = previous.isEmpty && points.count == 1 ? time + 0.33 : nil
+            holding = false
             previous = points
             moving = false
-            return nil
+            return motion
         }
+        guard !holding, (1...2).contains(points.count), viewportSpan > 0 else { return nil }
         let first = points[0] - previous[0]
         let motion: Motion
         if points.count == 1 {
-            guard simd_length(first) > (moving ? 0 : 4) else { return nil }
+            guard simd_length(first) > (moving ? 0 : 9) else { return nil }
+            holdDeadline = nil
             motion = .look(first)
         } else {
             let shift = (first + (points[1] - previous[1])) / 2

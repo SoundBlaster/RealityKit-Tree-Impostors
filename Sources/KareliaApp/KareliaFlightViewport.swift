@@ -159,47 +159,79 @@ private final class KareliaMapGesture: UIGestureRecognizer {
     var onMotion: ((KareliaTouchNavigation.Motion) -> Void)?
     private var contacts = Set<UITouch>()
     private var navigation = KareliaTouchNavigation()
+    private var holdTimer: Timer?
 
-    private func sample() {
-        guard let view else { return }
-        let points = contacts.map { touch in
-            let position = touch.location(in: view)
-            return SIMD2(Float(position.x), Float(position.y))
-        }
-        guard let motion = navigation.sample(points, viewportSpan: Float(min(view.bounds.width, view.bounds.height)))
-        else { return }
+    private func emit(_ motion: KareliaTouchNavigation.Motion?) {
+        guard let motion else { return }
         state = state == .possible ? .began : .changed
         onMotion?(motion)
+    }
+
+    private func position(of touch: UITouch) -> SIMD2<Float> {
+        let point = touch.location(in: view)
+        return [Float(point.x), Float(point.y)]
+    }
+
+    private func sample(at time: TimeInterval) {
+        guard let view else { return }
+        let span = Float(min(view.bounds.width, view.bounds.height))
+        let motion = navigation.sample(contacts.map(position(of:)), viewportSpan: span, at: time)
+        if navigation.holdDeadline == nil { stopTimer() }
+        emit(motion)
+    }
+
+    private func stopTimer() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+    }
+
+    @objc private func hold(_ timer: Timer) {
+        guard timer === holdTimer, let touch = contacts.first, view?.window != nil else { return }
+        holdTimer = nil
+        let motion = navigation.beginHold(at: position(of: touch))
+        emit(motion)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesBegan(touches, with: event)
         contacts.formUnion(touches)
-        sample()
+        sample(at: event.timestamp)
+        if let deadline = navigation.holdDeadline {
+            let timer = Timer(timeInterval: max(0, deadline - ProcessInfo.processInfo.systemUptime),
+                              target: self, selector: #selector(hold(_:)), userInfo: nil, repeats: false)
+            holdTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesMoved(touches, with: event)
-        sample()
+        sample(at: event.timestamp)
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesEnded(touches, with: event)
-        sample()
+        sample(at: event.timestamp)
         contacts.subtract(touches)
+        sample(at: event.timestamp)
         if contacts.isEmpty { state = state == .possible ? .failed : .ended }
-        else { sample() }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
         super.touchesCancelled(touches, with: event)
+        cancelNavigation()
         state = state == .possible ? .failed : .cancelled
     }
 
     override func reset() {
         super.reset()
+        cancelNavigation()
+    }
+
+    func cancelNavigation() {
+        stopTimer()
         contacts.removeAll()
-        navigation = KareliaTouchNavigation()
+        if let motion = navigation.cancel() { onMotion?(motion) }
     }
 }
 
@@ -255,37 +287,26 @@ struct KareliaRealityView: UIViewRepresentable {
     let look: (CGSize) -> Void
     let travel: (CGPoint) -> Void
     let move: (SIMD2<Float>, Float) -> Void
+    let beginApproach: (CGPoint) -> Void
+    let endApproach: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> ARView {
         (view as? KareliaKeyboardView)?.flightInput = keyboard
         view.isMultipleTouchEnabled = true
-        context.coordinator.doubleTap.require(toFail: context.coordinator.navigation)
-        view.addGestureRecognizer(context.coordinator.doubleTap)
         view.addGestureRecognizer(context.coordinator.navigation)
         return view
     }
     func updateUIView(_ view: ARView, context: Context) {}
     static func dismantleUIView(_ view: ARView, coordinator: Coordinator) {
         coordinator.viewport.keyboard.stop()
-        view.removeGestureRecognizer(coordinator.doubleTap)
+        coordinator.navigation.cancelNavigation()
         view.removeGestureRecognizer(coordinator.navigation)
         (view as? KareliaKeyboardView)?.flightInput = nil
     }
 
     @MainActor final class Coordinator: NSObject {
         let viewport: KareliaRealityView
-        lazy var doubleTap: UITapGestureRecognizer = {
-            let tap = UITapGestureRecognizer(target: self, action: #selector(travel(_:)))
-            tap.numberOfTapsRequired = 2
-            return tap
-        }()
-
-        @objc private func travel(_ tap: UITapGestureRecognizer) {
-            guard tap.state == .ended else { return }
-            viewport.view.becomeFirstResponder()
-            viewport.travel(tap.location(in: viewport.view))
-        }
 
         fileprivate lazy var navigation: KareliaMapGesture = {
             let gesture = KareliaMapGesture(target: nil, action: nil)
@@ -293,6 +314,12 @@ struct KareliaRealityView: UIViewRepresentable {
                 guard let self else { return }
                 if !viewport.view.isFirstResponder { viewport.view.becomeFirstResponder() }
                 switch motion {
+                case .travel(let point):
+                    viewport.travel(CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)))
+                case .beginApproach(let point):
+                    viewport.beginApproach(CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)))
+                case .endApproach:
+                    viewport.endApproach()
                 case .look(let delta):
                     viewport.look(CGSize(width: CGFloat(delta.x), height: CGFloat(delta.y)))
                 case .move(let pan, let rangeFactor):

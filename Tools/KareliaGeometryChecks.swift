@@ -11,14 +11,42 @@ private extension KareliaForestPlan {
 @main struct KareliaGeometryChecks {
     static func checkTouchNavigation() {
         var touch = KareliaTouchNavigation()
-        func sample(_ points: [SIMD2<Float>]) -> KareliaTouchNavigation.Motion? {
-            touch.sample(points, viewportSpan: 400)
+        func sample(_ points: [SIMD2<Float>], at time: TimeInterval = 0) -> KareliaTouchNavigation.Motion? {
+            touch.sample(points, viewportSpan: 400, at: time)
         }
 
-        // Touch-down and tap jitter leave double-tap picking available.
+        let point = SIMD2<Float>(100, 200)
+        precondition(sample([point]) == nil)
+        precondition(sample([[104, 203]]) == nil)
+        precondition(sample([], at: 0.12) == .travel(point))
+
+        precondition(sample([point]) == nil)
+        let deadline = touch.holdDeadline!
+        precondition(touch.beginHold(at: point) == .beginApproach(point))
+        precondition(sample([[125, 201]]) == nil) // The held target stays fixed.
+        precondition(sample([], at: deadline + 1) == .endApproach)
+        precondition(touch.cancel() == nil)
+        precondition(sample([point]) == nil)
+        precondition(touch.beginHold(at: point) == .beginApproach(point))
+        precondition(touch.cancel() == .endApproach)
+        precondition(sample([]) == nil)
+
+        // A second finger ends the hold before pinch, even if neither finger moves.
+        precondition(sample([point]) == nil)
+        precondition(touch.beginHold(at: point) == .beginApproach(point))
+        precondition(sample([point, [200, 200]]) == .endApproach)
+        precondition(sample([point]) == nil)
+        precondition(touch.holdDeadline == nil)
+        precondition(sample([]) == nil)
+        // A delayed timer must not turn a long press into a tap on release.
+        precondition(sample([point]) == nil)
+        precondition(sample([], at: deadline + 0.1) == nil)
+
+        // Dragging claims the sequence; a stale hold callback cannot start a flight.
         precondition(sample([[100, 200]]) == nil)
         precondition(sample([[102, 201]]) == nil)
         precondition(sample([[110, 212]]) == .look([10, 12]))
+        precondition(touch.beginHold(at: point) == nil)
         // Adding a finger establishes a fresh two-finger baseline.
         precondition(sample([[110, 212], [190, 212]]) == nil)
         precondition(sample([[130, 172], [210, 172]]) == .move(pan: [0.05, 0.1], rangeFactor: 1))
@@ -137,6 +165,41 @@ private extension KareliaForestPlan {
         print("Point travel: terrain hits, misses, first ridge, inset, zoom distances, centering and the 2 s cap passed")
     }
 
+    static func checkHeldApproach() throws {
+        let flat = try KareliaHeightField(extentMeters: 1000, side: 2, heights: [10, 10, 10, 10])
+        let target = SIMD3<Float>(160, 10, -80)
+        let start = KareliaFlightCamera(eye: [90, 70, 15], direction: [0, -0.3, -1])
+        var camera = start
+        camera.approach(target, seconds: 1.0 / 30, terrain: flat)
+        let movement = camera.eye - start.eye
+        precondition(simd_length(movement) > 0 && camera.forward == start.forward)
+        precondition(simd_distance(simd_normalize(movement), simd_normalize(target - start.eye)) < 0.0001)
+        var stepped = start
+        for _ in 0..<4 { stepped.approach(target, seconds: 1.0 / 120, terrain: flat) }
+        precondition(simd_distance(stepped.eye, camera.eye) < 0.001)
+        let paused = camera.eye
+        camera.approach(target, seconds: 0, terrain: flat)
+        precondition(camera.eye == paused)
+
+        // The overview eye can start outside the map. Enter it continuously.
+        var overview = KareliaFlightCamera(eye: [800, 1000, 0], direction: [-1, -1, 0])
+        overview.approach(target, seconds: 1.0 / 60, terrain: flat)
+        precondition(overview.eye.x > 500 && overview.eye.x < 800)
+
+        let ridge = try KareliaHeightField(extentMeters: 100, side: 3,
+            heights: [0, 25, 0, 0, 25, 0, 0, 25, 0])
+        var low = KareliaFlightCamera(eye: [-40, 12, 0], direction: [1, 0, 0])
+        let farBank = SIMD3<Float>(50, 0, 0)
+        for _ in 0..<1200 {
+            let before = low.eye
+            low.approach(farBank, seconds: 1.0 / 60, terrain: ridge)
+            precondition(low.eye.x >= before.x && low.eye.x <= farBank.x && low.eye.z == 0)
+            precondition(low.eye.y >= ridge.elevation(east: low.eye.x, south: low.eye.z) + 1.7)
+        }
+        precondition(simd_distance(low.eye, [50, 1.7, 0]) < 0.01)
+        print("Held approach: off-center aim, elapsed time, overview entry and ridge clearance passed")
+    }
+
     static func checkRoadMap() throws {
         // One 64 m tile with a 6 m wide east-west road through the centre.
         let bytes: [UInt8] = [75,82,68,49, 1,0,0,0, 1,0,0,0, 0,0,0,0, 1,0, 64,128,192,128,12,1]
@@ -158,6 +221,7 @@ private extension KareliaForestPlan {
         checkFreeCamera()
         checkTouchNavigation()
         try checkPointTravel()
+        try checkHeldApproach()
         var waves = KareliaWaveClock()
         waves.advance(by: 2)
         waves.setMoving(true)

@@ -111,7 +111,11 @@ private final class KareliaController: ObservableObject {
     var distance: Float = 1600 // RealityKit units; one unit represents 100 m.
     var angle: Float = .pi / 4
     private var flight: KareliaFlightCamera?
-    private var pointFlight: (route: KareliaPointFlight, started: TimeInterval)?
+    private enum PointFlight {
+        case automatic(KareliaPointFlight, started: TimeInterval)
+        case held(SIMD3<Float>)
+    }
+    private var pointFlight: PointFlight?
     private var waveClock = KareliaWaveClock()
     private var frameSubscription: (any Cancellable)?
     private var lastMotion = -TimeInterval.infinity
@@ -149,11 +153,21 @@ private final class KareliaController: ObservableObject {
             }
             self.keyboard.tick()
             if let travel = self.pointFlight, let field = self.heightField {
-                let elapsed = ProcessInfo.processInfo.systemUptime - travel.started
-                self.flight = travel.route.pose(at: elapsed, terrain: field)
-                self.markMotion()
-                self.needsFlightUpdate = true
-                if elapsed >= travel.route.duration { self.pointFlight = nil }
+                switch travel {
+                case let .automatic(route, started):
+                    let elapsed = ProcessInfo.processInfo.systemUptime - started
+                    self.flight = route.pose(at: elapsed, terrain: field)
+                    self.markMotion()
+                    self.needsFlightUpdate = true
+                    if elapsed >= route.duration { self.pointFlight = nil }
+                case let .held(target):
+                    let previousEye = self.flight?.eye
+                    self.flight?.approach(target, seconds: Float(event.deltaTime), terrain: field)
+                    if self.flight?.eye != previousEye {
+                        self.markMotion()
+                        self.needsFlightUpdate = true
+                    }
+                }
             }
             if self.needsFlightUpdate || (entering && drag != .zero) {
                 self.needsFlightUpdate = false
@@ -640,32 +654,42 @@ private final class KareliaController: ObservableObject {
         pointFlight = nil
         markMotion()
         guard flight == nil, heightField != nil else { return }
+        flight = currentCameraPose()
+    }
+
+    private func currentCameraPose() -> KareliaFlightCamera {
         let pose = camera.transformMatrix(relativeTo: nil)
         let eye = pose.columns.3
         let back = pose.columns.2
-        flight = KareliaFlightCamera(eye: SIMD3(eye.x, eye.y, eye.z) * 100,
-                                     direction: -SIMD3(back.x, back.y, back.z))
+        return KareliaFlightCamera(eye: SIMD3(eye.x, eye.y, eye.z) * 100,
+                                   direction: -SIMD3(back.x, back.y, back.z))
     }
 
-    func travel(to point: CGPoint) {
+    private func terrainHit(at point: CGPoint) -> (target: SIMD3<Float>, field: KareliaHeightField)? {
         guard view.bounds.contains(point), var field = heightField,
               let ray = view.ray(through: point),
               var target = field.firstHit(origin: ray.origin * 100, direction: ray.direction,
-                                          maxDistance: camera.camera.far * 100) else { return }
+                                          maxDistance: camera.camera.far * 100) else { return nil }
 
         // Pick the visible mesh, then resolve the same map coordinate on the
         // arrival mesh when zooming into the high-resolution shoreline.
         field.inset = fineReliefEnabled ? shoreInset : nil
         target.y = field.elevation(east: target.x, south: target.z)
-        let pose = camera.transformMatrix(relativeTo: nil)
-        let eye = pose.columns.3, back = pose.columns.2
-        let start = KareliaFlightCamera(eye: SIMD3(eye.x, eye.y, eye.z) * 100,
-                                        direction: -SIMD3(back.x, back.y, back.z))
-        guard let route = KareliaPointFlight(from: start, to: target, terrain: field) else { return }
+        return (target, field)
+    }
+
+    func travel(to point: CGPoint) {
+        guard let hit = terrainHit(at: point) else { return }
+        let start = currentCameraPose()
+        guard let route = KareliaPointFlight(from: start, to: hit.target, terrain: hit.field) else { return }
+        startPointFlight(.automatic(route, started: ProcessInfo.processInfo.systemUptime), from: start)
+    }
+
+    private func startPointFlight(_ travel: PointFlight, from start: KareliaFlightCamera) {
         keyboard.stop()
         pendingLook = KareliaLookInput()
         flight = start
-        pointFlight = (route, ProcessInfo.processInfo.systemUptime)
+        pointFlight = travel
         markMotion()
     }
 
@@ -674,6 +698,15 @@ private final class KareliaController: ObservableObject {
     }
 
     #if os(iOS)
+    func beginApproach(at point: CGPoint) {
+        guard let hit = terrainHit(at: point) else { return }
+        startPointFlight(.held(hit.target), from: currentCameraPose())
+    }
+
+    func endApproach() {
+        if case .held = pointFlight { pointFlight = nil }
+    }
+
     func moveByTouch(pan: SIMD2<Float>, rangeFactor: Float) {
         beginFlight()
         guard let eye = flight?.eye, let field = heightField else { return }
@@ -1004,7 +1037,8 @@ private struct KareliaContentView: View {
     private var viewport: some View {
         #if os(iOS)
         KareliaRealityView(view: controller.view, keyboard: controller.keyboard, look: controller.look,
-                          travel: controller.travel, move: controller.moveByTouch)
+                          travel: controller.travel, move: controller.moveByTouch,
+                          beginApproach: controller.beginApproach, endApproach: controller.endApproach)
         #else
         KareliaRealityView(view: controller.view, keyboard: controller.keyboard, look: controller.look,
                           travel: controller.travel)
@@ -1039,7 +1073,7 @@ private struct KareliaContentView: View {
                 if controller.heightField == nil {
                     Text(controller.status).font(.caption)
                 } else {
-                    Text("1 палец — обзор · 2 — сдвиг\nЩипок — масштаб · двойной тап — перелёт")
+                    Text("Коснитесь точки для перелёта.\nУдерживайте, чтобы лететь к ней.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)

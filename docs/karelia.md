@@ -14,11 +14,11 @@ view direction, including pitch. **S / ↓** flies back along the same axis.
 camera vertically. Hold **Shift** for 4× speed. Travel speed scales with height
 above ground and the camera stays at least 1.7 m above the active terrain mesh.
 
-Double-click a point on the map (double-tap on iOS) to fly towards it.
+Double-click a point on the map on macOS, or tap it once on iOS, to fly towards it.
 The camera centers the selected ground or lake surface and approaches within
 60 m, closer for short hops. Duration grows with travel distance up to 2 s.
 Select another point to redirect the flight, or take over with drag or flight
-controls. A double-click on the sky keeps the current camera and route.
+controls. Selecting the sky keeps the current camera and route.
 
 Keyboard movement and drag input follow the RealityKit frame callback. A drag
 can span multiple display updates when pointer events arrive more slowly. The
@@ -31,10 +31,12 @@ clock resumes after 0.2 s at rest. A background worker prepares tree instances,
 ground details and shadow masks. While travelling, the renderer reuses the
 previous world-aligned shadow mask within its footprint.
 
-On iPhone or iPad, drag with one finger to look. Slide two fingers together to
+On iPhone or iPad, hold a point on the terrain for a third of a second to fly
+straight towards it at the current viewing angle. Keep holding to get closer.
+Lift your finger to stop immediately. Drag with one finger to look. Slide two fingers together to
 strafe or change altitude. Spread them to fly forward along the view direction,
-or pinch them together to fly back. Double-tap the terrain to approach that
-point. **Карта** opens the map controls, including **Обзор** to return to the full map.
+or pinch them together to fly back. **Карта** opens the map controls,
+including **Обзор** to return to the full map.
 
 ## Roads and settlements
 
