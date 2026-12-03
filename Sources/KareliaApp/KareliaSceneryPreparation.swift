@@ -11,6 +11,27 @@ struct KareliaSceneryPlan: Equatable {
     let moving: Bool
 }
 
+enum KareliaSceneryWork {
+    case details(KareliaDetailPlan)
+    case tiles([KareliaForestTile])
+    case shadow(KareliaShadowWindow, KareliaForestPlan)
+
+    func isRelevant(to current: KareliaSceneryPlan, wanted: Set<KareliaForestTile>) -> Bool {
+        switch self {
+        case let .details(plan): return plan.canDisplay(whileLoading: current.detail)
+        case let .tiles(tiles): return current.forest.localLOD && tiles.contains(where: wanted.contains)
+        case let .shadow(window, forest):
+            return !current.moving && window == current.shadow && forest == current.forest
+        }
+    }
+}
+
+enum KareliaSceneryBatch {
+    case details(KareliaDetailBatch)
+    case tiles([KareliaForestTile: [simd_float4x4]])
+    case shadow(CGImage)
+}
+
 struct KareliaTreeBatch {
     let trees: [KareliaForestPlan.Tree]
     let transforms: [simd_float4x4]
@@ -24,21 +45,25 @@ struct KareliaTreeBatch {
     }
 
     static func matrices(_ trees: [KareliaForestPlan.Tree], field: KareliaHeightField) -> [simd_float4x4] {
-        trees.map { tree in
+        var result = [simd_float4x4]()
+        result.reserveCapacity(trees.count)
+        for (index, tree) in trees.enumerated() {
+            if index.isMultiple(of: 256), Task.isCancelled { return [] }
             let point = tree.position
             var matrix = matrix_identity_float4x4
             matrix.columns.0.x = tree.widthScale
             matrix.columns.1.y = tree.heightScale
             matrix.columns.2.z = tree.widthScale
             matrix.columns.3 = [point.x / 100, field.elevation(east: point.x, south: point.y) / 100, point.y / 100, 1]
-            return matrix
+            result.append(matrix)
         }
+        return result
     }
 
     init(plan: KareliaForestPlan, cover: KareliaLandcover, density: KareliaCanopyDensity?, field: KareliaHeightField) {
         trees = plan.trees(in: cover, density: density)
         transforms = Self.matrices(trees, field: field)
-        firBuckets = plan.localLOD ? Dictionary(grouping: transforms) { matrix in
+        firBuckets = plan.localLOD && !Task.isCancelled ? Dictionary(grouping: transforms) { matrix in
             let root = matrix.columns.3
             return Self.firBucket([root.x, root.y, root.z])
         } : [:]
@@ -67,6 +92,7 @@ struct KareliaGroundBatch {
                 triangle(a, c, d, [0, 0], [1, 1], [0, 1])
             }
             for item in points where item.kind == kind {
+                if Task.isCancelled { return [] }
                 let p = item.position
                 let ground = field.elevation(east: p.x, south: p.y) / 100 + 0.0001
                 let x = p.x / 100, z = p.y / 100

@@ -216,7 +216,87 @@ private extension KareliaForestPlan {
         print("OSM: centred east/south coordinates, road width, vegetation clearance and truncation passed")
     }
 
-    static func main() throws {
+    static func checkForestDuringFlight() throws {
+        let extent: Float = 100_000
+        let cover = try KareliaLandcover(extentMeters: extent, width: 1, height: 1, pixels: [2])
+        // Camera clearance sets distance = clearance / 80. Rise across the old
+        // 6.4 km switch, crossing a tile corner diagonally at the same time.
+        let below = KareliaForestPlan.aroundEye(extent: extent, eye: [-1, 6399, -1], distance: 6399 / 80)
+        let above = KareliaForestPlan.aroundEye(extent: extent, eye: [1, 6401, 1], distance: 6401 / 80)
+        let previous = below.distantTiles(extent: extent)
+        let current = above.distantTiles(extent: extent)
+        for x in -1...0 {
+            for z in -1...0 {
+                let tile = KareliaForestTile(x: x, z: z, level: .horizon)
+                precondition(previous.contains(tile) && current.contains(tile),
+                             "Crossing 6.4 km altitude unloaded the forest under the camera")
+            }
+        }
+        // A resident page can cover the current trees while its neighbour is being prepared.
+        let west = KareliaForestPlan.aroundEye(extent: extent, eye: [47, 40, 47], distance: 0.5)
+        let east = KareliaForestPlan.aroundEye(extent: extent, eye: [49, 40, 49], distance: 0.5)
+        precondition(west != east && west.canDisplay(whileLoading: east))
+        let center = SIMD2<Float>(49, 49)
+        let underfoot = Set(west.positions(in: cover).filter { simd_distance($0, center) < 100 })
+        let after = Set(east.positions(in: cover).filter { simd_distance($0, center) < 100 })
+        precondition(!underfoot.isEmpty && underfoot == after, "Paging changed visible stems under the camera")
+        // At ground level a point 6.8 km ahead falls within the extended horizon.
+        let ground = KareliaForestPlan.aroundEye(extent: extent, eye: [1, 2, 1], distance: 0.025)
+        let reach: Float = 6800
+        let outer = KareliaForestTile(x: Int(reach) / KareliaForestTile.side, z: 0, level: .horizon)
+        precondition(ground.distantTiles(extent: extent).contains(outer) && outer.level.reach >= reach)
+        let middle = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover)
+        let horizon = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover)
+        let allSites = Set((middle + horizon).map(\.position))
+        precondition(horizon.count == 800 && middle.count == 5600, "Unexpected density on a fully forested tile")
+        precondition(allSites.count == middle.count + horizon.count, "Distant batches duplicate stems")
+        print("Flight forest: retained underfoot tiles, extended horizon, unique middle and far stems")
+    }
+
+    static func checkSceneryRetargeting() async throws {
+        let extent: Float = 100_000
+        let eye = SIMD3<Float>(0, 10, 0)
+        let near = KareliaForestPlan.aroundEye(extent: extent, eye: eye, distance: 1)
+        let distant = KareliaForestPlan.aroundEye(extent: extent, eye: [10_000, 10, 0], distance: 1)
+        let overview = KareliaForestPlan(extentMeters: extent, centerEast: 0, centerSouth: 0, distance: 1400)
+        let detail = KareliaDetailPlan(extentMeters: extent, centerEast: 0, centerSouth: 0, distance: 1)
+        let movedDetail = KareliaDetailPlan(extentMeters: extent, centerEast: 10_000, centerSouth: 0, distance: 1)
+        let shadow = KareliaShadowWindow(center: .zero)
+        func request(_ forest: KareliaForestPlan, _ moving: Bool, _ ground: KareliaDetailPlan) -> KareliaSceneryPlan {
+            .init(revision: 1, forest: forest, detail: ground, shadow: shadow, moving: moving)
+        }
+        let still = request(near, false, detail)
+        let moving = request(near, true, detail)
+        let first = KareliaForestTile(x: 0, z: 0, level: .middle)
+        let second = KareliaForestTile(x: 1, z: 0, level: .middle)
+        let tiles = KareliaSceneryWork.tiles([first, second])
+        precondition(tiles.isRelevant(to: moving, wanted: [second]))
+        precondition(!tiles.isRelevant(to: moving, wanted: []))
+        precondition(!tiles.isRelevant(to: request(overview, false, detail), wanted: [first]))
+        let mask = KareliaSceneryWork.shadow(shadow, near)
+        precondition(mask.isRelevant(to: still, wanted: []))
+        precondition(!mask.isRelevant(to: moving, wanted: []))
+        precondition(!mask.isRelevant(to: request(distant, false, detail), wanted: []))
+        let ground = KareliaSceneryWork.details(detail)
+        precondition(ground.isRelevant(to: moving, wanted: []))
+        precondition(!ground.isRelevant(to: request(distant, false, movedDetail), wanted: []))
+        let cover = try KareliaLandcover(extentMeters: extent, width: 1, height: 1, pixels: [2])
+        let field = try KareliaHeightField(extentMeters: extent, side: 2, heights: [0,0,0,0])
+        // This fixture produces understory and middle-ring trees when generation runs.
+        precondition(!detail.points(in: cover).isEmpty && !first.trees(in: cover).isEmpty)
+        let cancelled = await Task.detached {
+            withUnsafeCurrentTask { $0?.cancel() }
+            let batch = KareliaTreeBatch(plan: near, cover: cover, density: nil, field: field)
+            return batch.trees.isEmpty && batch.transforms.isEmpty && batch.firBuckets.isEmpty
+                && first.trees(in: cover).isEmpty && detail.points(in: cover).isEmpty
+        }.value
+        precondition(cancelled)
+        print("Streaming: reject obsolete scenery, reuse overlapping tiles, cancel superseded generation")
+    }
+
+    static func main() async throws {
+        try await checkSceneryRetargeting()
+        try checkForestDuringFlight()
         try checkRoadMap()
         checkFreeCamera()
         checkTouchNavigation()

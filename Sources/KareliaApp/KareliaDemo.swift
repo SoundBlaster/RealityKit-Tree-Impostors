@@ -83,6 +83,10 @@ private final class KareliaController: ObservableObject {
     private var closeFirCell: SIMD3<Int>?
     var treeMaterial: CustomMaterial?
     private var distantModels = [KareliaForestTile.Level: ModelComponent]()
+    // In scene units, safely outside the 100 km map. A distant tile with this
+    // uniform keeps its crowns visible while its detailed neighbours stream in.
+    private static let noLocalPage: Float = 1_000_000
+    private var displayedLocalPage: KareliaForestPlan?
     private var residentTiles = Set<KareliaForestTile>()
     private var distantEntities = [KareliaForestTile: ModelEntity]()
     private let distantRoot = Entity()
@@ -116,12 +120,26 @@ private final class KareliaController: ObservableObject {
         case held(SIMD3<Float>)
     }
     private var pointFlight: PointFlight?
+    /// Only the selected destination gets a speculative local page. The two
+    /// terrain switches identify the immutable inputs that can change in flight.
+    private struct ArrivalForest: Equatable {
+        let plan: KareliaForestPlan
+        let fineRelief: Bool
+        let detailedWaterline: Bool
+    }
+    private var arrivalForest: ArrivalForest?
+    private var arrivalTask: Task<Void, Never>?
+    private var arrivalBatch: KareliaTreeBatch?
     private var waveClock = KareliaWaveClock()
     private var frameSubscription: (any Cancellable)?
     private var lastMotion = -TimeInterval.infinity
     private var sceneryRevision = 0
     private var requestedScenery: KareliaSceneryPlan?
-    private var preparingScenery = false
+    private var forestWorker: (request: KareliaSceneryPlan, task: Task<KareliaTreeBatch, Never>)?
+    private var sceneryWorker: (revision: Int, work: KareliaSceneryWork, task: Task<KareliaSceneryBatch, Error>)?
+    private var tilePlan: KareliaForestPlan?
+    private var wantedTiles = Set<KareliaForestTile>()
+    private var orderedTiles = [KareliaForestTile]()
     private var shadowForest: KareliaForestPlan?
     private var lastTerrainParameters: SIMD4<Float>?
     lazy var keyboard = KareliaFlightInput { [weak self] axes, seconds in
@@ -269,6 +287,7 @@ private final class KareliaController: ObservableObject {
         let stoneTexture = try TextureResource.load(contentsOf: asset("ground-stone", "jpg", subdirectory: "Karelia"),
                                                     options: .init(semantic: .color))
         let waterMask = try TextureResource(image: cover.mask(for: 1), options: .init(semantic: .raw))
+        let forestMask = try TextureResource(image: cover.mask(for: 2), options: .init(semantic: .raw))
         let wetlandMask = try TextureResource(image: cover.mask(for: 3), options: .init(semantic: .raw))
         let lakeWaves = try TextureResource.load(contentsOf: asset("lake-waves", "png", subdirectory: "Karelia"),
                                                  options: .init(semantic: .raw, mipmapsMode: .none))
@@ -330,6 +349,7 @@ private final class KareliaController: ObservableObject {
             mat.baseColor = .init(tint: .white, texture: .init(photo))
             mat.custom.texture = .init(groundTexture)
             mat.roughness = .init(texture: .init(water))
+            mat.clearcoat = .init(texture: .init(forestMask))
             mat.specular = .init(texture: .init(roadOverview))
             if summer {
                 mat.emissiveColor = .init(texture: .init(lakeWaves))
@@ -409,7 +429,7 @@ private final class KareliaController: ObservableObject {
         let quadMesh = try MeshResource.generate(from: [quad])
         for level in KareliaForestTile.Level.allCases {
             var far = try firMaterial("kareliaDistantFirGeometry", "kareliaDistantFirSurface")
-            far.custom.value = [atlasScale, level.reach / 100, 0, 0]
+            far.custom.value = [atlasScale, level.reach / 100, Self.noLocalPage, Self.noLocalPage]
             distantModels[level] = ModelComponent(mesh: quadMesh, materials: [far])
         }
         anchor.addChild(distantRoot)
@@ -456,13 +476,17 @@ private final class KareliaController: ObservableObject {
         return try MeshResource.generate(from: [descriptor])
     }
 
+    private func usesFineRelief(at focus: SIMD2<Float>, distance: Float) -> Bool {
+        guard fineReliefEnabled, let inset = shoreInset, distance <= 24 else { return false }
+        let offset = focus - inset.origin
+        let margin = distance * 135
+        return offset.x >= -margin && offset.y >= -margin
+            && offset.x <= inset.span + margin && offset.y <= inset.span + margin
+    }
+
     private func updateShoreResolution() throws {
         guard let inset = shoreInset, let field = heightField else { return }
-        let offset = SIMD2(targetEast, targetSouth) - inset.origin
-        let margin = distance * 135
-        let near = distance <= 24 && offset.x >= -margin && offset.y >= -margin
-            && offset.x <= inset.span + margin && offset.y <= inset.span + margin
-        let active = fineReliefEnabled && near
+        let active = usesFineRelief(at: [targetEast, targetSouth], distance: distance)
         guard active != (field.inset != nil) else { return }
         if active && fineShoreTiles.isEmpty {
             // Smaller tile bounds let RealityKit cull geometry outside a close view.
@@ -482,13 +506,32 @@ private final class KareliaController: ObservableObject {
         coarseShore?.isEnabled = !active
         for tile in fineShoreTiles { tile.isEnabled = active }
         heightField?.inset = active ? inset : nil
-        invalidateScenery()
+        invalidateShoreScenery()
     }
 
-    private func invalidateScenery() {
+    private func invalidateShoreScenery() {
         sceneryRevision += 1
-        residentTiles.removeAll()
-        forestPlan = nil
+        // Both shoreline inputs occupy the same surveyed inset. Retain the rest
+        // of the tile cache when crossing its boundary or switching map layers.
+        if let inset = shoreInset {
+            let end = inset.origin + inset.span
+            func intersects(_ lo: SIMD2<Float>, _ hi: SIMD2<Float>) -> Bool {
+                lo.x <= end.x && lo.y <= end.y && hi.x >= inset.origin.x && hi.y >= inset.origin.y
+            }
+            let side = Float(KareliaForestTile.side)
+            residentTiles = residentTiles.filter { tile in
+                let lo = SIMD2(Float(tile.x), Float(tile.z)) * side
+                return !intersects(lo, lo + side)
+            }
+            if let forest = forestPlan {
+                let lo = SIMD2(Float(forest.minX), Float(forest.minZ)) * forest.spacingMeters
+                let hi = SIMD2(Float(forest.maxX + 1), Float(forest.maxZ + 1)) * forest.spacingMeters
+                if intersects(lo, hi) { forestPlan = nil }
+            }
+        } else {
+            residentTiles.removeAll()
+            forestPlan = nil
+        }
         detailPlan = nil
         shadowWindow = nil
         shadowTexture = nil
@@ -536,7 +579,7 @@ private final class KareliaController: ObservableObject {
         let active = detailedShoreEnabled && layerIndex == 1
         guard active != (landcover?.waterline != nil) else { return false }
         landcover?.waterline = active ? observedWaterline : nil
-        invalidateScenery()
+        invalidateShoreScenery()
         return true
     }
 
@@ -580,6 +623,7 @@ private final class KareliaController: ObservableObject {
     }
 
     func zoom(_ factor: Float) {
+        cancelArrivalForest()
         pointFlight = nil
         if flight != nil {
             markMotion()
@@ -609,6 +653,7 @@ private final class KareliaController: ObservableObject {
         updateCamera()
     }
     func rotate() {
+        cancelArrivalForest()
         pointFlight = nil
         if flight != nil { markMotion(); flight?.turn(yaw: .pi / 4, pitch: 0) }
         else { angle += .pi / 4 }
@@ -629,6 +674,7 @@ private final class KareliaController: ObservableObject {
         updateCamera()
     }
     private func resetFlight() {
+        cancelArrivalForest()
         pointFlight = nil
         keyboard.stop()
         pendingLook = KareliaLookInput()
@@ -651,6 +697,7 @@ private final class KareliaController: ObservableObject {
     }
 
     private func beginFlight() {
+        cancelArrivalForest()
         pointFlight = nil
         markMotion()
         guard flight == nil, heightField != nil else { return }
@@ -683,14 +730,63 @@ private final class KareliaController: ObservableObject {
         let start = currentCameraPose()
         guard let route = KareliaPointFlight(from: start, to: hit.target, terrain: hit.field) else { return }
         startPointFlight(.automatic(route, started: ProcessInfo.processInfo.systemUptime), from: start)
+        prepareArrivalForest(eye: route.pose(at: route.duration, terrain: hit.field).eye, terrain: hit.field)
     }
 
     private func startPointFlight(_ travel: PointFlight, from start: KareliaFlightCamera) {
+        cancelArrivalForest()
         keyboard.stop()
         pendingLook = KareliaLookInput()
         flight = start
         pointFlight = travel
         markMotion()
+    }
+
+    private func cancelArrivalForest() {
+        arrivalTask?.cancel()
+        arrivalTask = nil
+        arrivalForest = nil
+        arrivalBatch = nil
+    }
+
+    private func prepareArrivalForest(eye: SIMD3<Float>, terrain: KareliaHeightField) {
+        guard let cover = landcover else { return }
+        let range = Self.flightDistance(eye: eye, field: terrain)
+        var field = terrain
+        field.inset = usesFineRelief(at: [eye.x, eye.z], distance: range) ? shoreInset : nil
+        let plan = KareliaForestPlan.aroundEye(extent: field.extentMeters, eye: eye, distance: range)
+        let key = ArrivalForest(plan: plan, fineRelief: field.inset != nil, detailedWaterline: cover.waterline != nil)
+        guard plan != forestPlan || key.fineRelief != (heightField?.inset != nil) else { return }
+        arrivalForest = key
+        let density = canopyDensity
+        arrivalTask = Task.detached(priority: .userInitiated) { [weak self, field] in
+            let batch = KareliaTreeBatch(plan: plan, cover: cover, density: density, field: field)
+            guard !Task.isCancelled else { return }
+            await self?.finishArrivalForest(batch, for: key)
+        }
+    }
+
+    private var arrivalOwnsRequestedForest: Bool {
+        guard let key = arrivalForest else { return false }
+        return key.plan == requestedScenery?.forest && key.fineRelief == (heightField?.inset != nil)
+            && key.detailedWaterline == (landcover?.waterline != nil)
+    }
+
+    private func finishArrivalForest(_ batch: KareliaTreeBatch, for key: ArrivalForest) {
+        guard !Task.isCancelled, key == arrivalForest else { return }
+        arrivalTask = nil
+        arrivalBatch = batch
+        consumeArrivalForest()
+        prepareScenery()
+    }
+
+    private func consumeArrivalForest() {
+        guard arrivalOwnsRequestedForest, let batch = arrivalBatch, let key = arrivalForest else { return }
+        if forestPlan != key.plan {
+            do { try applyTrees(plan: key.plan, batch: batch) }
+            catch { status = "Ошибка загрузки леса: \(error)" }
+        }
+        cancelArrivalForest()
     }
 
     func look(delta: CGSize) {
@@ -725,13 +821,17 @@ private final class KareliaController: ObservableObject {
         needsFlightUpdate = true
     }
 
+    private static func flightDistance(eye: SIMD3<Float>, field: KareliaHeightField) -> Float {
+        let clearance = eye.y - field.elevation(east: eye.x, south: eye.z)
+        return min(2400, max(0.15, clearance / 80))
+    }
+
     private func updateCamera() {
         guard let base = heightField else { return }
         if let flight {
             // Keep local scenery anchored to the observer on rotation.
             let eye = flight.eye
-            let clearance = max(1.7, eye.y - base.elevation(east: eye.x, south: eye.z))
-            distance = min(2400, max(0.15, clearance / 80))
+            distance = Self.flightDistance(eye: eye, field: base)
             let half = base.extentMeters / 2
             targetEast = max(-half, min(half, eye.x))
             targetSouth = max(-half, min(half, eye.z))
@@ -758,7 +858,7 @@ private final class KareliaController: ObservableObject {
         buildingRoot?.isEnabled = layerIndex < 2 && distance < 60
         do { try roadScene?.update(focus: focus, terrain: field, visible: layerIndex < 2 && distance < 60) }
         catch { status = "Ошибка загрузки дорожной сети"; return }
-        let plan = distance <= 80 || flight != nil
+        let plan = KareliaForestPlan.usesFlightLOD(distance: distance) || flight != nil
             ? KareliaForestPlan.aroundEye(extent: field.extentMeters, eye: position * 100, distance: distance)
             : KareliaForestPlan(extentMeters: field.extentMeters, centerEast: focus.x, centerSouth: focus.y,
                                 distance: distance)
@@ -767,6 +867,7 @@ private final class KareliaController: ObservableObject {
         let shadow = shadowsEnabled && distance < 4 ? KareliaShadowWindow(center: focus) : nil
         requestedScenery = KareliaSceneryPlan(revision: sceneryRevision, forest: plan, detail: detail,
                                               shadow: shadow, moving: waveClock.isPaused)
+        consumeArrivalForest()
         prepareScenery()
         if layerIndex < 2 { updateTerrainMaterial() }
         updateFirLOD(eye: position)
@@ -776,7 +877,7 @@ private final class KareliaController: ObservableObject {
     }
 
     private func updateFirLOD(eye position: SIMD3<Float>) {
-        var local = forestPlan?.localLOD == true
+        var local = displayedLocalPage != nil
         do { try updateCloseFirs(eye: position) } catch {
             local = false
             closeFirs.isEnabled = false
@@ -819,61 +920,142 @@ private final class KareliaController: ObservableObject {
         closeFirCell = cell
     }
 
-    /// One worker services the latest camera request. RealityKit receives finished buffers on the main actor.
+    /// The local canopy and the rest of the scenery advance independently.
+    /// Each lane keeps at most one worker and reads the latest demand on completion.
     private func prepareScenery() {
-        guard !preparingScenery, let plan = requestedScenery, let cover = landcover, let field = heightField else { return }
-        let needsTrees = plan.forest != forestPlan
-        let needsDetails = plan.detail != detailPlan
-        let needsShadow = !plan.moving && plan.shadow != nil &&
-            (plan.shadow != shadowWindow || shadowForest != plan.forest)
-        guard needsTrees || needsDetails || needsShadow else { return }
-        preparingScenery = true
-        let neededTiles = needsTrees ? plan.forest.distantTiles(extent: field.extentMeters) : residentTiles
-        let missing = neededTiles.subtracting(residentTiles)
-        let previousTrees = renderedTrees, density = canopyDensity, stamp = shadowStamp, meters = atlasScale * 100
-        Task { [weak self] in
-            do {
-                let (forest, details, mask, tileData) = try await Task.detached(priority: .userInitiated) {
-                    let forest = needsTrees ? KareliaTreeBatch(plan: plan.forest, cover: cover, density: density, field: field) : nil
-                    let details = needsDetails ? KareliaDetailBatch(plan: plan.detail, cover: cover, field: field) : nil
-                    var mask: CGImage?
-                    if needsShadow, let window = plan.shadow, let stamp {
-                        mask = try stamp.mask(for: forest?.trees ?? previousTrees, in: window, field: field, atlasMeters: meters)
-                    }
-                    let tileData = Dictionary(uniqueKeysWithValues: missing.map { tile in
-                        (tile, KareliaTreeBatch.matrices(tile.trees(in: cover, density: density), field: field))
-                    })
-                    return (forest, details, mask, tileData)
-                }.value
-                guard let self, let current = self.requestedScenery else { return }
-                if plan.revision == current.revision {
-                    if let forest, plan.forest.canDisplay(whileLoading: current.forest) {
-                        try self.applyDistantTrees(needed: neededTiles, new: tileData)
-                        try self.applyTrees(plan: plan.forest, batch: forest)
-                    }
-                    if let details, plan.detail.canDisplay(whileLoading: current.detail) {
-                        try self.applyDetails(plan: plan.detail, batch: details, field: field)
-                    }
-                    if needsShadow, !current.moving, current.shadow == plan.shadow, current.forest == plan.forest {
-                        self.shadowTexture = try mask.map { try TextureResource(image: $0, options: .init(semantic: .raw)) }
-                        self.shadowWindow = plan.shadow
-                        self.shadowForest = plan.forest
-                        self.lastTerrainParameters = nil
-                        self.updateTerrainMaterial()
-                    }
-                }
-            } catch {
-                self?.status = "Ошибка подготовки ландшафта: \(error)"
+        guard let plan = requestedScenery, let cover = landcover, let field = heightField else { return }
+        prepareLocalForest(for: plan, cover: cover, field: field)
+        updateTileDemand(for: plan.forest, extent: field.extentMeters)
+        prepareSecondaryScenery(for: plan, cover: cover, field: field)
+    }
+
+    private func prepareLocalForest(for plan: KareliaSceneryPlan, cover: KareliaLandcover, field: KareliaHeightField) {
+        if let worker = forestWorker {
+            if worker.request.revision != plan.revision || !worker.request.forest.canDisplay(whileLoading: plan.forest)
+                || arrivalOwnsRequestedForest || forestPlan == plan.forest {
+                worker.task.cancel()
             }
-            self?.preparingScenery = false
-            if self?.requestedScenery != plan { self?.prepareScenery() }
+            return
+        }
+        guard forestPlan != plan.forest, !arrivalOwnsRequestedForest else { return }
+        let density = canopyDensity
+        let task = Task.detached(priority: .userInitiated) {
+            KareliaTreeBatch(plan: plan.forest, cover: cover, density: density, field: field)
+        }
+        forestWorker = (plan, task)
+        Task { [weak self] in
+            let batch = await task.value
+            guard let self, let current = self.requestedScenery else { return }
+            self.forestWorker = nil
+            if !task.isCancelled, plan.revision == current.revision, self.forestPlan != current.forest,
+               plan.forest.canDisplay(whileLoading: current.forest) {
+                do { try self.applyTrees(plan: plan.forest, batch: batch) }
+                catch { self.status = "Ошибка загрузки леса: \(error)"; return }
+            }
+            self.prepareScenery()
         }
     }
 
-    private func applyDistantTrees(needed: Set<KareliaForestTile>, new: [KareliaForestTile: [simd_float4x4]]) throws {
+    private func updateTileDemand(for forest: KareliaForestPlan, extent: Float) {
+        guard tilePlan != forest else { return }
+        // During a climb the orbit representation covers the whole landscape.
+        // Keep existing tile silhouettes until its replacement canopy is installed.
+        guard forest.localLOD || forestPlan == forest else { return }
+        let needed = forest.distantTiles(extent: extent)
+        let eye = camera.position(relativeTo: nil) * 100
+        let side = Float(KareliaForestTile.side)
+        func distanceSquared(_ tile: KareliaForestTile) -> Float {
+            let center = SIMD2(Float(tile.x) + 0.5, Float(tile.z) + 0.5) * side
+            return simd_distance_squared(center, SIMD2(eye.x, eye.z))
+        }
+        orderedTiles = needed.sorted { a, b in
+            let da = distanceSquared(a), db = distanceSquared(b)
+            if da != db { return da < db }
+            if a.level != b.level { return a.level == .middle }
+            return a.z == b.z ? a.x < b.x : a.z < b.z
+        }
+        for tile in distantEntities.keys where !needed.contains(tile) {
+            distantEntities.removeValue(forKey: tile)?.removeFromParent()
+        }
+        residentTiles.formIntersection(needed)
+        wantedTiles = needed
+        tilePlan = forest
+    }
+
+    private func prepareSecondaryScenery(for plan: KareliaSceneryPlan, cover: KareliaLandcover, field: KareliaHeightField) {
+        if let worker = sceneryWorker {
+            if worker.revision != plan.revision || !worker.work.isRelevant(to: plan, wanted: wantedTiles) {
+                worker.task.cancel()
+            }
+            return
+        }
+        let work: KareliaSceneryWork
+        let tilesMissing = plan.forest.localLOD && residentTiles.count < wantedTiles.count
+        // Establish coverage immediately around the eye before filling the horizon.
+        let needsNearbyTiles = tilesMissing && orderedTiles.prefix(8).contains { !residentTiles.contains($0) }
+        if tilesMissing && (needsNearbyTiles || plan.detail == detailPlan) {
+            let missing = orderedTiles.lazy.filter { !self.residentTiles.contains($0) }.prefix(4)
+            work = .tiles(Array(missing))
+        } else if plan.detail != detailPlan {
+            work = .details(plan.detail)
+        } else if !plan.moving, let window = plan.shadow, forestPlan == plan.forest, shadowStamp != nil,
+                  window != shadowWindow || shadowForest != plan.forest {
+            work = .shadow(window, plan.forest)
+        } else { return }
+        let density = canopyDensity, previousTrees = renderedTrees, stamp = shadowStamp, meters = atlasScale * 100
+        let task = Task.detached(priority: .utility) { () throws -> KareliaSceneryBatch in
+            switch work {
+            case let .details(detail):
+                return .details(KareliaDetailBatch(plan: detail, cover: cover, field: field))
+            case let .tiles(tiles):
+                var data = [KareliaForestTile: [simd_float4x4]]()
+                for tile in tiles {
+                    try Task.checkCancellation()
+                    data[tile] = KareliaTreeBatch.matrices(tile.trees(in: cover, density: density), field: field)
+                }
+                return .tiles(data)
+            case let .shadow(window, _):
+                guard let stamp else { throw CocoaError(.coderValueNotFound) }
+                return .shadow(try stamp.mask(for: previousTrees, in: window, field: field, atlasMeters: meters))
+            }
+        }
+        sceneryWorker = (plan.revision, work, task)
+        Task { [weak self] in
+            let result = await task.result
+            guard let self, let current = self.requestedScenery else { return }
+            if !task.isCancelled, plan.revision == current.revision, work.isRelevant(to: current, wanted: self.wantedTiles) {
+                do {
+                    switch try result.get() {
+                    case let .tiles(data):
+                        try self.applyDistantTrees(new: data.filter { self.wantedTiles.contains($0.key) })
+                    case let .details(details):
+                        try self.applyDetails(plan: plan.detail, batch: details, field: field)
+                    case let .shadow(image):
+                        let texture = try await TextureResource(image: image, options: .init(semantic: .raw))
+                        if let latest = self.requestedScenery, !task.isCancelled, latest.revision == plan.revision,
+                           work.isRelevant(to: latest, wanted: self.wantedTiles) {
+                            self.shadowTexture = texture
+                            self.shadowWindow = plan.shadow
+                            self.shadowForest = plan.forest
+                            self.lastTerrainParameters = nil
+                            self.updateTerrainMaterial()
+                        }
+                    }
+                } catch {
+                    self.sceneryWorker = nil
+                    self.status = "Ошибка подготовки ландшафта: \(error)"
+                    return
+                }
+            }
+            self.sceneryWorker = nil
+            self.prepareScenery()
+        }
+    }
+
+    private func applyDistantTrees(new: [KareliaForestTile: [simd_float4x4]]) throws {
         var replacements = [KareliaForestTile: ModelEntity]()
         for (tile, matrices) in new where !matrices.isEmpty {
-            guard let model = distantModels[tile.level] else { continue }
+            guard let model = distantModel(for: tile) else { continue }
             let instances = try LowLevelInstanceData(instanceCount: matrices.count)
             instances.withMutableTransforms { _ = $0.update(from: matrices) }
             let side = Float(KareliaForestTile.side) / 100
@@ -886,25 +1068,53 @@ private final class KareliaController: ObservableObject {
             entity.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: instances, bounds: bounds))
             replacements[tile] = entity
         }
-        for tile in Array(distantEntities.keys) where !needed.contains(tile) || new[tile] != nil {
+        for tile in new.keys {
             distantEntities.removeValue(forKey: tile)?.removeFromParent()
         }
         for (tile, entity) in replacements {
             distantRoot.addChild(entity)
             distantEntities[tile] = entity
         }
-        residentTiles = needed
+        residentTiles.formUnion(new.keys)
+    }
+
+    private func overlaps(_ tile: KareliaForestTile, page: KareliaForestPlan?) -> Bool {
+        guard let page else { return false }
+        let side = Float(KareliaForestTile.side)
+        let x = Float(tile.x) * side, z = Float(tile.z) * side
+        return x < Float(page.maxX + 1) * page.spacingMeters && x + side > Float(page.minX) * page.spacingMeters
+            && z < Float(page.maxZ + 1) * page.spacingMeters && z + side > Float(page.minZ) * page.spacingMeters
+    }
+
+    private func distantModel(for tile: KareliaForestTile) -> ModelComponent? {
+        guard var model = distantModels[tile.level] else { return nil }
+        if overlaps(tile, page: displayedLocalPage), let center = displayedLocalPage?.localCenter,
+           var material = model.materials.first as? CustomMaterial {
+            material.custom.value = [atlasScale, tile.level.reach / 100, center.x / 100, center.y / 100]
+            model.materials = [material]
+        }
+        return model
+    }
+
+    private func didDisplayForest(_ plan: KareliaForestPlan) {
+        forestPlan = plan
+        let previous = displayedLocalPage
+        displayedLocalPage = plan.localLOD ? plan : nil
+        guard previous != displayedLocalPage else { return }
+        for (tile, entity) in distantEntities where overlaps(tile, page: previous) || overlaps(tile, page: displayedLocalPage) {
+            entity.model = distantModel(for: tile)
+        }
     }
 
     private func applyTrees(plan: KareliaForestPlan, batch: KareliaTreeBatch) throws {
         guard let trees, let model = trees.model else { return }
-        firBuckets = batch.firBuckets
-        closeFirCell = nil
         guard !batch.trees.isEmpty else {
+            firBuckets.removeAll()
+            closeFirCell = nil
             closeFirs.isEnabled = false
             renderedTrees = []
-            forestPlan = plan
             trees.isEnabled = false
+            didDisplayForest(plan)
             return
         }
         let data = try LowLevelInstanceData(instanceCount: batch.transforms.count)
@@ -916,9 +1126,11 @@ private final class KareliaController: ObservableObject {
         let box = BoundingBox(min: [Float(plan.minX) * step - margin, -5, Float(plan.minZ) * step - margin],
                               max: [Float(plan.maxX + 1) * step + margin, 10, Float(plan.maxZ + 1) * step + margin])
         trees.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: box))
+        firBuckets = batch.firBuckets
+        closeFirCell = nil
         renderedTrees = batch.trees
         trees.isEnabled = true
-        forestPlan = plan
+        didDisplayForest(plan)
         updateFirLOD(eye: camera.position(relativeTo: nil))
     }
 

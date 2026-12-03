@@ -352,6 +352,7 @@ struct KareliaForestPlan: Equatable {
     private let center: SIMD2<Float>
     private let localRadius: Float?
     let localLOD: Bool
+    var localCenter: SIMD2<Float>? { localLOD ? center : nil }
     let spacingMeters: Float
     let minX: Int, maxX: Int, minZ: Int, maxZ: Int
 
@@ -379,14 +380,21 @@ struct KareliaForestPlan: Equatable {
         minX = x.0; maxX = x.1; minZ = z.0; maxZ = z.1
     }
 
+    /// Both flight and orbit use an 80 m vertical clearance per unit of distance.
+    /// Retain the local rings until the last horizon stems have faded, including on higher terrain.
+    static func usesFlightLOD(distance: Float) -> Bool {
+        distance * 80 <= KareliaForestTile.Level.horizon.reach + 1000
+    }
+
     /// Rotation leaves the resident set unchanged. Even at a page corner the eye has
     /// more than 100 m of prefetched trees beyond the last visible near billboard.
     static func aroundEye(extent: Float, eye: SIMD3<Float>, distance: Float) -> Self {
-        let step: Float = distance <= 80 ? 96 : max(120, distance * 32)
+        let local = usesFlightLOD(distance: distance)
+        let step: Float = local ? 96 : max(120, distance * 32)
         let center = (SIMD2(eye.x, eye.z) / step).rounded(.toNearestOrAwayFromZero) * step
         return Self(extentMeters: extent, centerEast: center.x, centerSouth: center.y,
-                    distance: distance <= 80 ? 3.4 : exp2(ceil(log2(distance) * 2) / 2),
-                    localLOD: distance <= 80)
+                    distance: local ? 3.4 : exp2(ceil(log2(distance) * 2) / 2),
+                    localLOD: local)
     }
 
     func distantTiles(extent: Float) -> Set<KareliaForestTile> {
@@ -428,6 +436,7 @@ struct KareliaForestPlan: Equatable {
         var result = [Tree]()
         result.reserveCapacity((maxX - minX + 1) * (maxZ - minZ + 1))
         for z in minZ...maxZ {
+            if Task.isCancelled { return [] }
             for x in minX...maxX {
                 let east = (Float(x) + 0.1 + 0.8 * scatterRandom(x, z, 1)) * spacingMeters
                 let south = (Float(z) + 0.1 + 0.8 * scatterRandom(x, z, 2)) * spacingMeters
@@ -465,29 +474,31 @@ struct KareliaForestPlan: Equatable {
 
 }
 
-/// Each 16 m cell selects one of the detailed 4 m sites. Every 48 m cell
-/// retains one of those sites out to the horizon. Signed tile origins align both grids.
+/// Each 12 m cell selects a detailed 4 m site. One site per group of eight
+/// survives to the horizon. The groups align across signed tile coordinates.
 struct KareliaForestTile: Hashable {
     static let side = 960
     enum Level: CaseIterable {
         case middle, horizon
-        var reach: Float { self == .middle ? 1800 : 6000 }
+        var reach: Float { self == .middle ? 2200 : 7200 }
     }
     let x: Int, z: Int
     let level: Level
 
     func trees(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [KareliaForestPlan.Tree] {
         var result = [KareliaForestPlan.Tree]()
-        let blocks = Self.side / 48
-        for bz in (z * blocks)..<((z + 1) * blocks) {
-            for bx in (x * blocks)..<((x + 1) * blocks) {
-                let survivor = Int(scatterRandom(bx, bz, 51) * 9)
-                let children = level == .horizon ? survivor...survivor : 0...8
+        let columns = Self.side / 48
+        let rows = Self.side / 24
+        for bz in (z * rows)..<((z + 1) * rows) {
+            if Task.isCancelled { return [] }
+            for bx in (x * columns)..<((x + 1) * columns) {
+                let survivor = Int(scatterRandom(bx, bz, 51) * 8)
+                let children = level == .horizon ? survivor...survivor : 0...7
                 for child in children {
                     if level == .middle && child == survivor { continue }
-                    let mx = bx * 3 + child % 3, mz = bz * 3 + child / 3
-                    let site = Int(scatterRandom(mx, mz, 52) * 16)
-                    let ix = mx * 4 + site % 4, iz = mz * 4 + site / 4
+                    let mx = bx * 4 + child % 4, mz = bz * 2 + child / 4
+                    let site = Int(scatterRandom(mx, mz, 52) * 9)
+                    let ix = mx * 3 + site % 3, iz = mz * 3 + site / 3
                     let point = SIMD2((Float(ix) + 0.1 + 0.8 * scatterRandom(ix, iz, 1)) * 4,
                                       (Float(iz) + 0.1 + 0.8 * scatterRandom(ix, iz, 2)) * 4)
                     if let tree = KareliaForestPlan.sample(x: ix, z: iz, position: point, cover: cover, density: density) {
@@ -570,7 +581,8 @@ struct KareliaShadowStamp {
         let size = KareliaShadowWindow.meters
         let right = SIMD2(-away.y, away.x)
         let margin = atlasMeters * 3
-        for tree in trees {
+        for (index, tree) in trees.enumerated() {
+            if index.isMultiple(of: 64) { try Task.checkCancellation() }
             let p = tree.position - window.origin
             guard p.x >= -margin, p.x <= size + margin, p.y >= -margin, p.y <= size + margin else { continue }
             let end = tree.position + away * 12
@@ -621,6 +633,7 @@ struct KareliaDetailPlan: Equatable {
         let firstZ = Int(floor((centerZ - 120) / spacing)), lastZ = Int(ceil((centerZ + 120) / spacing))
         var result = [Point]()
         for z in firstZ...lastZ {
+            if Task.isCancelled { return [] }
             for x in firstX...lastX {
                 let east = (Float(x) + scatterRandom(x, z, 101)) * spacing
                 let south = (Float(z) + scatterRandom(x, z, 102)) * spacing
@@ -681,6 +694,7 @@ extension KareliaDetailPlan {
             }
             let lo = (center - 120) / spacing, hi = (center + 120) / spacing
             for z in Int(floor(lo.y))...Int(ceil(hi.y)) {
+                if Task.isCancelled { return [] }
                 for x in Int(floor(lo.x))...Int(ceil(hi.x)) {
                     func sample(_ index: UInt64) -> Float { scatterRandom(x, z, salt + index) }
                     let p = SIMD2(Float(x) + sample(0), Float(z) + sample(1)) * spacing

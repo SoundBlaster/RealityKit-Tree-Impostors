@@ -27,9 +27,12 @@ interval (capped at 1/45 s), subject to the display cadence. Turning in place re
 tree tiles and the existing camera-position uniforms. During movement and
 mouse or touch look, the summer lake holds the nearest baked wave frame for
 each active band. Reflections still respond to the viewing angle. The wave
-clock resumes after 0.2 s at rest. A background worker prepares tree instances,
-ground details and shadow masks. While travelling, the renderer reuses the
-previous world-aligned shadow mask within its footprint.
+clock resumes after 0.2 s at rest. A tap starts preparing the destination's
+tree instances as soon as the flight begins. Selecting another point cancels
+that preparation. During free flight, the local tree page can be displayed
+as soon as it is ready. Ground details, distant tiles and shadows use a separate
+worker. While travelling, the renderer reuses the previous world-aligned shadow
+mask within its footprint.
 
 On iPhone or iPad, hold a point on the terrain for a third of a second to fly
 straight towards it at the current viewing angle. Keep holding to get closer.
@@ -203,21 +206,26 @@ three views from the atlas. When the camera is below the crown centre the
 strips stay vertical and sample the horizon at the observer's azimuth.
 Above the crown centre the facing direction follows the camera elevation.
 The atlas contains no views from underneath the branches.
-Across 390–540 m, a stable per-tree threshold and
-a screen-space dither gradually thin the stand. One site per 16 m cell can
-continue as a single quad with one atlas sample, and one of those sites per
-48 m cell can continue beyond the middle range. The middle band fades out by
-1.8 km and the outer band by 6 km of eye-to-tree distance. Both levels reuse
+At ground level, a stable per-tree threshold and a screen-space dither gradually
+thin the stand across 390–540 m. For this density transition the vertical
+separation counts at half its length, so the full stand remains visible longer
+under an ascending camera. One 4 m site in each 12 m cell can continue as a
+single quad with one atlas sample. One of every eight middle-range sites can
+continue to the horizon. The middle band fades out by 2.2 km and the outer
+band by 7.2 km of eye-to-tree distance. Both levels reuse
 the original tree's coordinates, elevation, height and width. **Дальний лес**
 switches the two extended bands on or off for a same-camera comparison.
 
-The renderer streams 960 m tiles with a 256 m preload margin and retains
-overlapping buffers during movement. Tile residency is anchored to the eye,
-so a turn in place leaves it unchanged. The regional overview independently
-samples up to 120,000 candidate sites across the map. The satellite image
-supplies the backdrop. All levels use the same forest mask and historical
-canopy-density proxy. Tree positions are illustrative. The map legend and area
-statistics use the original raster.
+The renderer streams 960 m tiles nearest first, in batches of up to four,
+with a 256 m preload margin. It retains overlapping buffers during movement.
+Distant trees remain visible below the camera until the detailed page covering
+their roots has been installed. Tile residency is anchored to the eye, so a
+turn in place leaves it unchanged. The regional overview independently samples
+up to 120,000 candidate sites. The photographic layers also use the mapped
+forest cover to shade distant stands while individual tree pages stream in.
+This shading fades into the satellite image as the map is reduced on screen.
+The procedural trees use the forest mask and historical canopy-density proxy.
+The map legend and area statistics use the original raster.
 
 Along a mapped forest/clearing boundary, a fixed pattern of thickets and
 gaps spans up to 24 m on either side. The forest side contains groups of

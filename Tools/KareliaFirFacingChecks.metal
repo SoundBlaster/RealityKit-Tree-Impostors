@@ -23,3 +23,9 @@ static_assert(overhead.x == 0 && overhead.y == 3 && overhead.z == 0, "overhead v
 static_assert(firMeshCoverage(0.0f) == 1, "inside canopy requires geometry");
 static_assert(firMeshCoverage(0.40f) > 0 && firMeshCoverage(0.40f) < 1, "transition band");
 static_assert(firMeshCoverage(0.50f) == 0, "outside mesh radius");
+
+// A vertical metre consumes only half a metre of the dense forest range.
+// Horizontal flight still hands off before the edge of the resident near page.
+static_assert(firDensityOffset(float3(0, 8, 0)).y == 4, "forest thinned too early below the camera");
+static_assert(firDensityOffset(float3(-5, 0, 3)).x == -5 && firDensityOffset(float3(-5, 0, 3)).z == 3,
+              "horizontal fade escaped the resident page");

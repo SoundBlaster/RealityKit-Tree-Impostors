@@ -70,11 +70,14 @@ inline float frameCos(texture2d<half> metadata, int2 tile) {
     float z = float(metadata.read(uint2(7, frameIndex(tile) * 2 + 1)).r);
     return sqrt(max(0.0, 1.0 - z * z));
 }
-inline float viewCos(float2 encoded) {
+inline float viewCos(float2 encoded, bool karelia = false) {
     float2 ab = encoded * 2.0 - 1.0;
     float2 xy = float2(ab.x + ab.y, ab.x - ab.y) * 0.5;
     float z = max(0.0, 1.0 - abs(xy.x) - abs(xy.y));
-    return max(length(xy) / max(length(float3(xy, z)), 1e-6), 0.05);
+    // The nearest baked elevation has a horizontal:vertical ratio of 1:(grid - 1).
+    // At the zenith keep that crown footprint instead of squeezing it into a line.
+    float minimum = karelia ? rsqrt(1.0f + float((grid - 1) * (grid - 1))) : 0.05f;
+    return max(length(xy) / max(length(float3(xy, z)), 1e-6), minimum);
 }
 
 // Convert a center-sampled atlas coordinate back into RealityKit Y-up space.
@@ -169,7 +172,11 @@ constexpr float firMeshCoverage(float distance) {
     float t = (distance - 0.32f) / 0.18f;
     return 1.0f - t * t * (3.0f - 2.0f * t);
 }
-inline float nearFirCoverage(float distance, float noise) {
+constexpr float3 firDensityOffset(float3 eyeOffset) {
+    return float3(eyeOffset.x, eyeOffset.y * 0.5f, eyeOffset.z);
+}
+inline float nearFirCoverage(float3 eyeOffset, float noise) {
+    float distance = length(firDensityOffset(eyeOffset));
     float start = mix(3.90, 4.94, noise);
     return 1.0 - smoothstep(start, start + 0.46, distance);
 }
@@ -192,9 +199,13 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     float3 instanceScale = max(float3(length(modelToWorld[0].xyz), length(modelToWorld[1].xyz),
                                       length(modelToWorld[2].xyz)), float3(1e-5));
     float visibility = 1.0;
-    if (karelia && camera.w > 0.0) {
-        float d = length(params.uniforms().model_to_view()[3].xyz);
-        visibility = nearFirCoverage(d, stemNoise(origin.xz)) * (1.0 - firMeshCoverage(d));
+    if (karelia) {
+        float3 toEye = camera.xyz - origin;
+        // A negative scale also keeps resident billboards visible if close
+        // meshes are unavailable, or while returning from the regional overview.
+        visibility = camera.w > 0.0
+            ? nearFirCoverage(toEye, stemNoise(origin.xz)) * (1.0 - firMeshCoverage(length(toEye)))
+            : 1.0 - smoothstep(60.0, 80.0, toEye.y) + smoothstep(85.0, 105.0, toEye.y);
     }
     if (visibility <= 0.0) {
         params.geometry().set_world_position_offset(origin - params.geometry().world_position());
@@ -212,7 +223,7 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     float2 identity = params.geometry().uv0();
     int band = clamp(int(round(identity.y)), 0, 7);
     int corner = clamp(int(round(identity.x)), 0, 3);
-    float cosine = viewCos(encoded);
+    float cosine = viewCos(encoded, karelia);
     float bottom = planeBottom, top = planeBottom + planeHeight;
     growVerticalBounds(metadata, s.a, s.weights.x, cosine, bottom, top);
     growVerticalBounds(metadata, s.b, s.weights.y, cosine, bottom, top);
@@ -254,7 +265,7 @@ void treeImpostorNearestSingleGeometry(realitykit::geometry_parameters params) {
 void treeImpostorFocusedSingleGeometry(realitykit::geometry_parameters params) { positionTree(params, 2, true); }
 
 inline void shadeTree(realitykit::surface_parameters params, int depthIterations, int mode,
-                      bool dither = false, bool softAlpha = false) {
+                      bool dither = false, bool softAlpha = false, bool karelia = false) {
     using namespace impostor;
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::none);
     Selection s = selectMode(params.geometry().color().xy, mode);
@@ -262,7 +273,7 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
     auto metadata = params.textures().custom();
     auto atlas = params.textures().base_color();
     int2 tiles[3] = {s.a, s.b, s.c};
-    float cosine = viewCos(params.geometry().color().xy);
+    float cosine = viewCos(params.geometry().color().xy, karelia);
     float3 view = decodeDirection(params.geometry().color().xy);
     float centerHeight = float(metadata.read(uint2(0, 1)).b);
     half4 result = half4(0);
@@ -305,7 +316,7 @@ void kareliaNearFirGeometry(realitykit::geometry_parameters params) { positionTr
 [[visible]]
 void kareliaNearFirSurface(realitykit::surface_parameters params) {
     if (lodDither(params.geometry().screen_position().xy) >= params.geometry().color().b) discard_fragment();
-    shadeTree(params, 0, 2);
+    shadeTree(params, 0, 2, false, false, true);
 }
 
 [[visible]]
@@ -342,9 +353,12 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
     float3 towardEye = transpose(rotation) * (-mv[3].xyz);
     float4x4 mw = params.uniforms().model_to_world();
     float3 base = mw[3].xyz;
-    float4 lod = params.uniforms().custom_parameter(); // atlas scale, reach
+    float4 lod = params.uniforms().custom_parameter(); // atlas scale, reach, resident near-page centre XZ
     float d = length(towardEye), noise = stemNoise(base.xz);
-    float nearCoverage = nearFirCoverage(d, noise);
+    // The near page spans 680 m either side of its snapped centre. Retain
+    // coarse crowns under the eye while their detailed replacements load.
+    bool hasNearPage = all(abs(base.xz - lod.zw) <= float2(6.80));
+    float nearCoverage = hasNearPage ? nearFirCoverage(towardEye, noise) : 0.0;
     float farCoverage = 1.0 - smoothstep(lod.y * (0.75 + 0.15 * noise), lod.y, d);
     if (nearCoverage >= 1.0 || farCoverage <= 0.0) {
         params.geometry().set_world_position_offset(base - params.geometry().world_position());
@@ -357,7 +371,7 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
     auto metadata = params.textures().custom();
     float2 uv = params.geometry().uv0();
     float2 offset = uv - root(metadata, tile);
-    offset.y *= viewCos(encoded) / max(frameCos(metadata, tile), 0.05);
+    offset.y *= viewCos(encoded, true) / max(frameCos(metadata, tile), 0.05);
     float3 right = horizontalRight(dir);
     float3 world = base + (right * offset.x + cross(dir, right) * offset.y) * scale * lod.x;
     params.geometry().set_world_position_offset(world - params.geometry().world_position());
@@ -456,9 +470,12 @@ void kareliaShoreUV(realitykit::geometry_parameters params) {
     params.geometry().set_custom_attribute(float4(local, 0, 0));
 }
 
-inline half3 regionalRoads(realitykit::surface_parameters params, float2 mapUV, half3 base) {
+inline half3 regionalRoadMask(realitykit::surface_parameters params, float2 mapUV) {
     constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
-    half3 mask = params.textures().specular().sample(filtered, mapUV).rgb;
+    return params.textures().specular().sample(filtered, mapUV).rgb;
+}
+
+inline half3 regionalRoads(half3 mask, half3 base) {
     half place = min(mask.r, min(mask.g, mask.b));
     half3 road = mix(base, half3(0.36h, 0.32h, 0.25h), saturate(mask.b * 0.85h));
     road = mix(road, half3(0.60h, 0.40h, 0.19h), saturate(mask.g * 1.4h));
@@ -521,7 +538,7 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
     float footprint = max(length(dfdx(meters)), length(dfdy(meters)));
     float regional = smoothstep(3.0, 20.0, footprint);
     if (reliefFade == 0.0 && lakeFade == 0.0 && regional >= 1.0) {
-        params.surface().set_emissive_color(regionalRoads(params, mapUV, base));
+        params.surface().set_emissive_color(regionalRoads(regionalRoadMask(params, mapUV), base));
         return;
     }
     float coverage = float(params.textures().roughness().sample(linear, photoUV).r);
@@ -551,8 +568,27 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
             color = mix(color, sedge, smoothstep(0.18h, 0.88h, wetland) * half(fade * land * 0.90));
         }
     }
-    // Preserve the photograph on flat ground; reveal the measured land slope in either grid.
     float3 position = params.geometry().model_position();
+    // A map-anchored canopy fills distant forest between individual stems and
+    // remains available during paging. Heavy minification returns to the photograph.
+    float depth = abs((params.uniforms().model_to_view() * float4(position, 1)).z);
+    float canopy = land * smoothstep(3.9, 7.2, depth) * (1.0 - smoothstep(12.0, 20.0, footprint));
+    half3 roads = half3(0);
+    if (regional > 0.0 || canopy > 0.0) roads = regionalRoadMask(params, mapUV);
+    if (canopy > 0.0) {
+        constexpr sampler filtered(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+        half forest = params.textures().clearcoat().sample(filtered, mapUV).r;
+        half road = smoothstep(0.0h, 0.25h, max(roads.r, max(roads.g, roads.b)));
+        half weight = half(canopy) * forest * (1.0h - road);
+        if (weight > 0.0h) {
+            float stands = groundVariation(mapUV * (100000.0 / 32.0)).x;
+            float crowns = groundVariation(mapUV * (100000.0 / 8.0)).y * (1.0 - smoothstep(2.0, 6.0, footprint));
+            half3 tint = summer ? half3(0.052h, 0.085h, 0.033h) : half3(0.066h, 0.081h, 0.054h);
+            half3 canopyColor = mix(base, tint, 0.40h) * half(0.94 + 0.24 * stands + 0.32 * crowns);
+            color = mix(color, canopyColor, weight);
+        }
+    }
+    // Reveal the measured land slope in either grid.
     float3 normal = cross(dfdx(position), dfdy(position));
     normal *= rsqrt(max(dot(normal, normal), 1e-20));
     if (normal.y < 0.0) normal = -normal;
@@ -561,7 +597,7 @@ inline void shadeKarelia(realitykit::surface_parameters params, bool summer, boo
     if (lakeFade * water > 0.0) {
         color = mix(color, summerLake(params, footprint, coverage, base), half(water * lakeFade));
     }
-    if (regional > 0.0) color = mix(color, regionalRoads(params, mapUV, color), half(regional));
+    if (regional > 0.0) color = mix(color, regionalRoads(roads, color), half(regional));
     if (settings.x < 0.0) {
         // Ground positions use 100 m units. See KareliaShadowWindow.meters.
         float2 shadowUV = (params.geometry().model_position().xz - settings.yz) * (100.0 / 768.0);
