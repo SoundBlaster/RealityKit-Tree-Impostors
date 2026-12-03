@@ -162,6 +162,13 @@ inline float stemNoise(float2 worldXZ) {
     h = (h ^ (h >> 16)) * 0x7feb352du;
     return float(h >> 8) / 16777216.0;
 }
+// Scene units are 100 metres. Both representations use the same screen-door mask.
+constexpr float firMeshCoverage(float distance) {
+    if (distance <= 0.32f) return 1.0f;
+    if (distance >= 0.50f) return 0.0f;
+    float t = (distance - 0.32f) / 0.18f;
+    return 1.0f - t * t * (3.0f - 2.0f * t);
+}
 inline float nearFirCoverage(float distance, float noise) {
     float start = mix(3.90, 4.94, noise);
     return 1.0 - smoothstep(start, start + 0.46, distance);
@@ -184,7 +191,11 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     // per-instance dimensions around the trunk base after constructing the card.
     float3 instanceScale = max(float3(length(modelToWorld[0].xyz), length(modelToWorld[1].xyz),
                                       length(modelToWorld[2].xyz)), float3(1e-5));
-    float visibility = karelia && camera.w > 0.0 ? nearFirCoverage(distance(camera.xyz, origin), stemNoise(origin.xz)) : 1.0;
+    float visibility = 1.0;
+    if (karelia && camera.w > 0.0) {
+        float d = length(params.uniforms().model_to_view()[3].xyz);
+        visibility = nearFirCoverage(d, stemNoise(origin.xz)) * (1.0 - firMeshCoverage(d));
+    }
     if (visibility <= 0.0) {
         params.geometry().set_world_position_offset(origin - params.geometry().world_position());
         return;
@@ -295,6 +306,30 @@ void kareliaNearFirGeometry(realitykit::geometry_parameters params) { positionTr
 void kareliaNearFirSurface(realitykit::surface_parameters params) {
     if (lodDither(params.geometry().screen_position().xy) >= params.geometry().color().b) discard_fragment();
     shadeTree(params, 0, 2);
+}
+
+[[visible]]
+void kareliaMeshFirGeometry(realitykit::geometry_parameters params) {
+    float coverage = firMeshCoverage(length(params.uniforms().model_to_view()[3].xyz));
+    if (coverage <= 0.0) {
+        params.geometry().set_model_position_offset(-params.geometry().model_position());
+    }
+    params.geometry().set_color(float4(coverage, 0, 0, 1));
+}
+
+[[visible]]
+void kareliaMeshFirSurface(realitykit::surface_parameters params) {
+    if (lodDither(params.geometry().screen_position().xy) < 1.0 - params.geometry().color().r) discard_fragment();
+    constexpr sampler foliage(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
+    float2 uv = params.geometry().uv0();
+    if (params.textures().custom().sample(foliage, uv).r < 0.35h) discard_fragment();
+    half3 color = params.textures().base_color().sample(foliage, uv).rgb;
+    float3 normal = normalize(params.geometry().normal());
+    float sun = dot(normal, normalize(float3(-0.4, 0.8, 0.3)));
+    // Two-sided sprigs transmit sunlight; the solid trunk has a shaded side.
+    float light = uv.x < 0.13 ? max(0.0, sun) : abs(sun);
+    params.surface().set_emissive_color(color * half(0.58 + 0.42 * light));
+    params.surface().set_opacity(1);
 }
 
 // One quad, one atlas sample. Instance transforms have translation and axis

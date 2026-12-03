@@ -42,7 +42,7 @@ private struct WaterlineMetadata: Decodable {
     let spanM: Float
     let side: Int
 }
-private struct TreeManifest: Decodable { let orthoScale: Float }
+private struct TreeManifest: Decodable { let orthoScale, centerHeight: Float }
 private struct ShoreReliefMetadata: Decodable {
     let column, row, cells, side: Int
     let step: Float
@@ -78,6 +78,9 @@ private final class KareliaController: ObservableObject {
     var shoreFocus = SIMD2<Float>.zero
     @Published var fineReliefEnabled = true
     var trees: ModelEntity?
+    private let closeFirs = ModelEntity()
+    private var firBuckets = [SIMD2<Int>: [simd_float4x4]]()
+    private var closeFirCell: SIMD3<Int>?
     var treeMaterial: CustomMaterial?
     private var distantModels = [KareliaForestTile.Level: ModelComponent]()
     private var residentTiles = Set<KareliaForestTile>()
@@ -371,6 +374,18 @@ private final class KareliaController: ObservableObject {
             return fir
         }
         let nearMaterial = try firMaterial("kareliaNearFirGeometry", "kareliaNearFirSurface")
+        var closeMaterial = try firMaterial("kareliaMeshFirGeometry", "kareliaMeshFirSurface")
+        let twig = try TextureResource.load(contentsOf: asset("fir_tree_01_twig_diff_1k", "jpg", subdirectory: "KareliaTree"),
+                                             options: .init(semantic: .color))
+        let mask = try TextureResource.load(contentsOf: asset("fir_tree_01_twig_alpha_1k", "png", subdirectory: "KareliaTree"),
+                                            options: .init(semantic: .raw))
+        closeMaterial.blending = .opaque
+        closeMaterial.baseColor = .init(tint: .white, texture: .init(twig))
+        closeMaterial.custom.texture = .init(mask)
+        closeFirs.model = ModelComponent(mesh: try makeKareliaFirMesh(height: 2 * tree.centerHeight * 3 / 100),
+                                         materials: [closeMaterial])
+        closeFirs.isEnabled = false
+        anchor.addChild(closeFirs)
         treeMaterial = nearMaterial
         entity.model?.materials = [nearMaterial]
         var quad = MeshDescriptor(name: "Karelia distant fir")
@@ -721,15 +736,54 @@ private final class KareliaController: ObservableObject {
                                               shadow: shadow, moving: waveClock.isPaused)
         prepareScenery()
         if layerIndex < 2 { updateTerrainMaterial() }
-        let parameters = SIMD4(position.x, position.y, position.z, plan.localLOD ? atlasScale : -atlasScale)
+        updateFirLOD(eye: position)
+        guard let manifest else { return }
+        let ready = "100 × 100 км · \(manifest.pixelSizeM) м/пиксель · изменения: 2025–2026"
+        if status != ready { status = ready }
+    }
+
+    private func updateFirLOD(eye position: SIMD3<Float>) {
+        var local = forestPlan?.localLOD == true
+        do { try updateCloseFirs(eye: position) } catch {
+            local = false
+            closeFirs.isEnabled = false
+            status = "Ошибка подготовки ближних деревьев"
+        }
+        let parameters = SIMD4(position.x, position.y, position.z, local ? atlasScale : -atlasScale)
         if var material = treeMaterial, material.custom.value != parameters {
             material.custom.value = parameters
             trees?.model?.materials = [material]
             treeMaterial = material
         }
-        guard let manifest else { return }
-        let ready = "100 × 100 км · \(manifest.pixelSizeM) м/пиксель · изменения: 2025–2026"
-        if status != ready { status = ready }
+    }
+
+    private func updateCloseFirs(eye: SIMD3<Float>) throws {
+        let grid = eye / 0.16
+        let cell = SIMD3(Int(floor(grid.x)), Int(floor(grid.y)), Int(floor(grid.z)))
+        guard cell != closeFirCell, let model = closeFirs.model else { return }
+        let center = (SIMD3<Float>(cell) + 0.5) * 0.16
+        let bucket = KareliaTreeBatch.firBucket(center)
+        var transforms = [simd_float4x4]()
+        // 64 m covers the 50 m draw radius plus the half-diagonal of a 16 m cell.
+        for x in (bucket.x - 1)...(bucket.x + 1) {
+            for z in (bucket.y - 1)...(bucket.y + 1) {
+                guard let group = firBuckets[[x, z]] else { continue }
+                for matrix in group {
+                    let p = matrix.columns.3
+                    if simd_distance_squared(center, [p.x, p.y, p.z]) <= 0.64 * 0.64 {
+                        transforms.append(matrix)
+                    }
+                }
+            }
+        }
+        if !transforms.isEmpty {
+            let data = try LowLevelInstanceData(instanceCount: transforms.count)
+            data.withMutableTransforms { _ = $0.update(from: transforms) }
+            closeFirs.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
+                bounds: BoundingBox(min: center - 1, max: center + 1)))
+        }
+        closeFirs.isEnabled = !transforms.isEmpty
+        closeFirCell = cell
     }
 
     /// One worker services the latest camera request. RealityKit receives finished buffers on the main actor.
@@ -811,7 +865,10 @@ private final class KareliaController: ObservableObject {
 
     private func applyTrees(plan: KareliaForestPlan, batch: KareliaTreeBatch) throws {
         guard let trees, let model = trees.model else { return }
+        firBuckets = batch.firBuckets
+        closeFirCell = nil
         guard !batch.trees.isEmpty else {
+            closeFirs.isEnabled = false
             renderedTrees = []
             forestPlan = plan
             trees.isEnabled = false
@@ -829,6 +886,7 @@ private final class KareliaController: ObservableObject {
         renderedTrees = batch.trees
         trees.isEnabled = true
         forestPlan = plan
+        updateFirLOD(eye: camera.position(relativeTo: nil))
     }
 
     private func shoreEntities(rocks: [KareliaDetailPlan.ShoreRock], field: KareliaHeightField) throws -> [ModelEntity] {

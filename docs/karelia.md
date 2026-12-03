@@ -192,7 +192,11 @@ The `KareliaMac` and `KareliaIOS` Xcode schemes use the same bundled dataset.
 The regional terrain mesh uses the stored 200 m DEM sampling grid. The shoreline
 pilot below replaces part of that mesh at close range. Procedural trees, rocks,
 ground details, shadows and the camera sample the active triangular surface.
-At local flight scales the high-detail fir uses eight fitted strips and blends
+Within 32 m the fir uses a shared procedural mesh with a tapered trunk, radial
+branches and two-sided needle sprays textured from the CC0 Fir Tree 01 twig
+sheet. It shares each stem's location and scale with the atlas. Between 32 m
+and 50 m a complementary screen-space mask switches to the billboard.
+At local flight scales the billboard uses eight fitted strips and blends
 three views from the atlas. When the camera is below the crown centre the
 strips stay vertical and sample the horizon at the observer's azimuth.
 Above the crown centre the facing direction follows the camera elevation.

@@ -19,3 +19,7 @@ constant constexpr float3 elevated = kareliaFirFacingVector(float3(-1, 2, 3));
 static_assert(elevated.x == -1 && elevated.y == 2 && elevated.z == 3, "oblique aerial view changed");
 constant constexpr float3 overhead = kareliaFirFacingVector(float3(0, 3, 0));
 static_assert(overhead.x == 0 && overhead.y == 3 && overhead.z == 0, "overhead view changed");
+
+static_assert(firMeshCoverage(0.0f) == 1, "inside canopy requires geometry");
+static_assert(firMeshCoverage(0.40f) > 0 && firMeshCoverage(0.40f) < 1, "transition band");
+static_assert(firMeshCoverage(0.50f) == 0, "outside mesh radius");
