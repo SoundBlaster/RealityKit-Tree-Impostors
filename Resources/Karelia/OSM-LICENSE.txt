@@ -1,0 +1,9 @@
+roads.bin, road-ribbons.bin, roads-overview.png and settlements.json
+© OpenStreetMap contributors. The road and settlement database is available
+under the Open Data Commons Open Database License (ODbL) 1.0.
+https://www.openstreetmap.org/copyright
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Extract: Geofabrik, Northwestern Federal District, OSM timestamp 2026-12-01T20:58:13Z.
+https://download.geofabrik.de/russia/northwestern-fed-district/northwestern-fed-district-261201.osm.pbf
+Reproduction: Tools/karelia/build_transport.py in this repository.

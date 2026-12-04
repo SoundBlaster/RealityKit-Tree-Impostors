@@ -6,6 +6,14 @@ It bakes multiple views of a low-poly cypress into an atlas and uses a Metal
 that representation with the original instanced 3D mesh. It is a research
 prototype, not a production-ready LOD system.
 
+The separate **KareliaMac** and **KareliaIOS** schemes are an experimental
+geographic viewer for a 100 × 100 km area in Karelia. They combine open
+satellite imagery, a surface-elevation model and a preliminary forest-change
+overlay. At the rocky shore, **К берегу** opens a 2 × 2 km ArcticDEM inset.
+Toggle **Рельеф 2 м** to compare it with the regional 200 m grid at the same
+viewpoint. In the summer layer, **Берег 10 м** switches the shoreline and nearby rocks between the regional mask and the August Sentinel-2 estimate. See [data, dates and accuracy limits](docs/karelia.md): highlighted
+areas are candidates, not verified clearcuts.
+
 ## 200,000 trees in RealityKit
 
 In a dense forest stress test on an **Apple M4 Pro**, the GPU impostor
