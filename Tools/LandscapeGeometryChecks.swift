@@ -34,6 +34,17 @@ import Foundation
                 precondition(abs(terrain.heightAt(x: px, z: pz) - terrain.heights[z * (terrain.segments + 1) + x]) < 0.001)
             }
         }
+        let singleSpecies = (0..<1_000).map { LandscapeGeometry.treeVariant(index: $0, hasSecondary: false) }
+        let mixedSpecies = (0..<1_000).map { LandscapeGeometry.treeVariant(index: $0, hasSecondary: true) }
+        precondition(singleSpecies.allSatisfy { $0 == 0 })
+        precondition(mixedSpecies.filter { $0 == 1 }.count == 200)
+        precondition(mixedSpecies.allSatisfy { $0 == 0 || $0 == 1 })
+        let unshaded = terrain.shadowField(points: [], resolution: 256)
+        let oneTree = terrain.shadowField(points: [SIMD3<Float>(0, 0, 0)], resolution: 256)
+        precondition(unshaded.count == 256 * 256 && unshaded.allSatisfy { $0 == 255 })
+        precondition(oneTree.count == unshaded.count && oneTree.contains { $0 < 255 })
+        precondition(oneTree[0] == 255 && oneTree.allSatisfy { $0 >= 128 })
+        precondition(oneTree == terrain.shadowField(points: [SIMD3<Float>(0, 0, 0)], resolution: 256))
         let start = terrain.flightPose(at: 0)
         let end = terrain.flightPose(at: 70)
         for axis in 0..<3 {

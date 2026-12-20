@@ -17,7 +17,25 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from geometry import uv_to_direction, strip_bounds, ground_pivot_offset, anchor_camera_frame
 
 
-def gltf_source(path, pivot_xy=(0.0, 0.0), object_name=None, alpha_mask=None):
+def configure_material_lighting(material, bake_lighting=False):
+    """Use the source PBR color for lit baking, or emit it for the legacy unlit atlas."""
+    bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
+    if bsdf is None:
+        raise ValueError('glTF material requires Principled BSDF')
+    if not bake_lighting:
+        base, emission = bsdf.inputs['Base Color'], bsdf.inputs['Emission Color']
+        if base.is_linked:
+            link = base.links[0]
+            material.node_tree.links.new(link.from_socket, emission)
+            material.node_tree.links.remove(link)
+        else:
+            emission.default_value = base.default_value
+        bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
+        bsdf.inputs['Emission Strength'].default_value = 1
+    return bsdf
+
+
+def gltf_source(path, pivot_xy=(0.0, 0.0), object_name=None, alpha_mask=None, bake_lighting=False):
     """Import a multi-material glTF fixture without changing its source files."""
     bpy.ops.import_scene.gltf(filepath=os.path.abspath(path))
     objects = [obj for obj in bpy.context.scene.objects if obj.type == 'MESH']
@@ -53,18 +71,7 @@ def gltf_source(path, pivot_xy=(0.0, 0.0), object_name=None, alpha_mask=None):
             if original is None or original.node_tree is None:
                 raise ValueError('glTF mesh requires node materials')
             material = original.copy()
-            bsdf = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
-            if bsdf is None:
-                raise ValueError('glTF material requires Principled BSDF')
-            base, emission = bsdf.inputs['Base Color'], bsdf.inputs['Emission Color']
-            if base.is_linked:
-                link = base.links[0]
-                material.node_tree.links.new(link.from_socket, emission)
-                material.node_tree.links.remove(link)
-            else:
-                emission.default_value = base.default_value
-            bsdf.inputs['Base Color'].default_value = (0, 0, 0, 1)
-            bsdf.inputs['Emission Strength'].default_value = 1
+            bsdf = configure_material_lighting(material, bake_lighting=bake_lighting)
             if alpha_mask and original.name == alpha_mask[0]:
                 mask = material.node_tree.nodes.new('ShaderNodeTexImage')
                 mask.image = bpy.data.images.load(os.path.abspath(alpha_mask[1]), check_existing=True)
@@ -94,16 +101,26 @@ def main():
     parser.add_argument('--grid', type=int, default=8)
     parser.add_argument('--size', type=int, default=256)
     parser.add_argument('--depth', action='store_true', help='also bake a normalized camera-depth atlas')
+    parser.add_argument('--bake-lighting', action='store_true',
+                        help='bake fixed sun and self-shadowing into a glTF color atlas')
+    parser.add_argument('--samples', type=int, default=8, help='Cycles samples per view')
+    parser.add_argument('--cycles-metal', action='store_true', help='require and use a Metal GPU for Cycles')
+    parser.add_argument('--sun-energy', type=float, default=2.6, help='fixed sun strength for a lit atlas')
+    parser.add_argument('--world-strength', type=float, default=1.0, help='sky fill strength for a lit atlas')
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
-    if args.grid < 2 or args.size < 16:
-        raise ValueError('grid >= 2 and size >= 16 required')
+    if (args.grid < 2 or args.size < 16 or not 1 <= args.samples <= 256
+            or not 0 < args.sun_energy <= 10 or not 0 < args.world_strength <= 10):
+        raise ValueError('invalid grid, size, samples or lighting strength')
+    if args.bake_lighting and not args.gltf:
+        raise ValueError('--bake-lighting currently requires --gltf')
     if not args.gltf and (args.object or args.alpha_mask):
         raise ValueError('--object and --alpha-mask require --gltf')
     os.makedirs(args.out, exist_ok=True)
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete(use_global=False)
     if args.gltf:
-        objects, all_positions, source_triangles = gltf_source(args.gltf, args.pivot_xy, args.object, args.alpha_mask)
+        objects, all_positions, source_triangles = gltf_source(
+            args.gltf, args.pivot_xy, args.object, args.alpha_mask, bake_lighting=args.bake_lighting)
     else:
         with open(os.path.join(args.kit, 'terrain_kit.json')) as f:
             kit = json.load(f)
@@ -198,8 +215,19 @@ def main():
     scene = bpy.context.scene
     scene.camera = camera
     scene.render.engine = 'CYCLES'
-    scene.cycles.samples = 8
-    scene.cycles.use_denoising = False
+    scene.cycles.samples = args.samples
+    scene.cycles.use_denoising = args.bake_lighting
+    if args.cycles_metal:
+        preferences = bpy.context.preferences.addons['cycles'].preferences
+        preferences.compute_device_type = 'METAL'
+        preferences.get_devices()
+        devices = [device for device in preferences.devices if device.type == 'METAL']
+        if not devices:
+            raise ValueError('--cycles-metal requested but no Metal device is available')
+        for device in preferences.devices:
+            device.use = device.type == 'METAL'
+        scene.cycles.device = 'GPU'
+        print('CYCLES METAL', ', '.join(device.name for device in devices), flush=True)
     scene.render.resolution_x = scene.render.resolution_y = args.size
     scene.render.resolution_percentage = 100
     scene.render.image_settings.file_format = 'PNG'
@@ -207,9 +235,16 @@ def main():
     scene.render.film_transparent = True
     scene.view_settings.view_transform = 'Standard'
     scene.world.color = (0.8, 0.8, 0.8)
+    if args.bake_lighting:
+        background = next(node for node in scene.world.node_tree.nodes if node.type == 'BACKGROUND')
+        background.inputs['Color'].default_value = (0.8, 0.87, 1.0, 1.0)
+        background.inputs['Strength'].default_value = args.world_strength
     bpy.ops.object.light_add(type='SUN', location=(4, -5, 10))
-    bpy.context.object.data.energy = 2.0
+    bpy.context.object.data.energy = args.sun_energy if args.bake_lighting else 2.0
     bpy.context.object.rotation_euler = (0.4, -0.5, -0.4)
+    if args.bake_lighting:
+        bpy.context.object.data.color = (1.0, 0.93, 0.80)
+        bpy.context.object.data.angle = math.radians(5)
     atlas = np.zeros((args.grid * args.size, args.grid * args.size, 4), dtype=np.float32)
     depth_atlas = np.zeros_like(atlas) if args.depth else None
     frames = []
@@ -276,6 +311,11 @@ def main():
                 'grid': args.grid, 'tileSize': args.size, 'frameOrigin': 'bottom-left',
                 'orthoScale': scale, 'centerHeight': center.z, 'frames': frames,
                 'sourceTriangles': source_triangles}
+    if args.bake_lighting:
+        manifest['bakedLighting'] = {'mode': 'fixed-sun', 'sunEuler': [0.4, -0.5, -0.4],
+                                     'sunEnergy': args.sun_energy, 'sunColor': [1.0, 0.93, 0.80],
+                                     'sunAngleDegrees': 5, 'worldStrength': args.world_strength,
+                                     'samples': args.samples}
     if args.gltf:
         manifest['sourcePivotXY'] = list(args.pivot_xy)
         if args.object:

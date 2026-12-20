@@ -57,6 +57,40 @@ struct LandscapeGeometry {
                 SIMD3<Float>(lookX, heightAt(x: lookX, z: lookZ) + 3, lookZ))
     }
 
+    /// Mix a second tree into the shuffled, deterministic planting order.
+    static func treeVariant(index: Int, hasSecondary: Bool) -> Int {
+        hasSecondary && index % 5 == 0 ? 1 : 0
+    }
+
+    /// Static, soft ground-shadow approximation for a fixed sun direction.
+    /// A value of 255 is unshadowed; overlapping trees do not compound to black.
+    func shadowField(points: [SIMD3<Float>], resolution: Int) -> [UInt8] {
+        precondition(resolution > 0)
+        var field = [UInt8](repeating: 255, count: resolution * resolution)
+        let scale = Float(resolution) / extent
+        let radiusX = max(1.5, 1.5 * scale), radiusZ = max(1.5, 1.1 * scale)
+        for point in points {
+            // The atlas sun shines along +X/-Z; offset the soft footprint accordingly.
+            let cx = (point.x / extent + 0.5) * Float(resolution) + 0.6 * scale
+            let cz = (point.z / extent + 0.5) * Float(resolution) - 0.2 * scale
+            let minX = max(0, Int(floor(cx - radiusX))), maxX = min(resolution - 1, Int(ceil(cx + radiusX)))
+            let minZ = max(0, Int(floor(cz - radiusZ))), maxZ = min(resolution - 1, Int(ceil(cz + radiusZ)))
+            guard minX <= maxX && minZ <= maxZ else { continue }
+            for z in minZ...maxZ {
+                for x in minX...maxX {
+                    let dx = (Float(x) + 0.5 - cx) / radiusX, dz = (Float(z) + 0.5 - cz) / radiusZ
+                    let distance = dx * dx + dz * dz
+                    if distance < 1 {
+                        let value = UInt8(max(128, Int(255 - 76 * (1 - distance))))
+                        let index = z * resolution + x
+                        field[index] = min(field[index], value)
+                    }
+                }
+            }
+        }
+        return field
+    }
+
     func trees(count: Int) -> [SIMD3<Float>] {
         guard count > 0 else { return [] }
         var state = seed

@@ -40,7 +40,11 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
     var forestMode: String?
     var landscape: LandscapeGeometry?
     var landscapeParts = [ModelEntity]()
-    var landscapeBatches = [(data: LowLevelInstanceData, bounds: BoundingBox)]()
+    var landscapeSecondaryParts = [ModelEntity]()
+    var landscapeBatches = [(data: LowLevelInstanceData, bounds: BoundingBox, variant: Int)]()
+    var secondaryDirectory: URL?
+    var secondaryAtlas: Atlas?
+    var secondaryMaterial: CustomMaterial?
     var landscapeSingleBillboard = CommandLine.arguments.contains("--single-billboard")
     var geometryControl: NSSegmentedControl!
     var flightButton: NSButton!
@@ -140,6 +144,16 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             }
             fixtureDirectory = URL(fileURLWithPath: path, isDirectory: true)
             fixtureReference = URL(fileURLWithPath: reference)
+        }
+        if let path = option("--secondary-fixture-dir") {
+            let directory = URL(fileURLWithPath: path, isDirectory: true)
+            secondaryAtlas = try JSONDecoder().decode(Atlas.self, from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
+            for name in ["atlas.png", "metadata.png"] {
+                guard FileManager.default.fileExists(atPath: directory.appendingPathComponent(name).path) else {
+                    throw NSError(domain: "Secondary fixture missing \(name)", code: 1)
+                }
+            }
+            secondaryDirectory = directory
         }
         benchmarkMode = option("--benchmark")
         if let benchmarkMode {
@@ -472,6 +486,58 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         entity.position = [2.2, 0, 0]
         return entity
     }
+    func makeSecondaryGPUCard(singleBillboard: Bool) throws -> ModelEntity {
+        guard let directory = secondaryDirectory, let secondaryAtlas else {
+            throw NSError(domain: "Secondary tree fixture unavailable", code: 1)
+        }
+        let args = CommandLine.arguments
+        let depth = args.contains("--depth-reprojection") ? directory.appendingPathComponent("depth_atlas.png") : nil
+        let (entity, material) = try GPUImpostor.make(scale: secondaryAtlas.orthoScale,
+            atlasURL: directory.appendingPathComponent("atlas.png"),
+            metadataURL: directory.appendingPathComponent("metadata.png"),
+            writesDepth: !args.contains("--snapshot-no-depth-writes"), depthURL: depth,
+            fastDepth: args.contains("--depth-fast"), nearestView: args.contains("--nearest-view"),
+            focusedView: args.contains("--focused-view"), alphaDither: args.contains("--alpha-dither"),
+            alphaBlend: args.contains("--alpha-blend"), singleBillboard: singleBillboard)
+        var mat = material
+        if let index = args.firstIndex(of: "--opacity-threshold"), index + 1 < args.count,
+           let cutoff = Float(args[index + 1]) {
+            mat.opacityThreshold = cutoff
+            if var model = entity.model { model.materials = [mat]; entity.model = model }
+        }
+        secondaryMaterial = mat
+        return entity
+    }
+
+    /// Ground shadow is a fixed, approximate texture, not a dynamic shadow map.
+    func makeShadowedGround(terrain: LandscapeGeometry, points: [SIMD3<Float>]) throws -> SimpleMaterial {
+        let size = 2048
+        let shadow = terrain.shadowField(points: points, resolution: size)
+        var pixels = [UInt8]()
+        pixels.reserveCapacity(size * size * 4)
+        for index in 0..<(size * size) {
+            let x = index % size, z = index / size
+            let variation = ((x &* 73_856_093 ^ z &* 19_349_663) & 7) - 3
+            let shade = Int(shadow[index])
+            for channel in [105, 134, 62] {
+                pixels.append(UInt8(max(0, min(255, (channel + variation) * shade / 255))))
+            }
+            pixels.append(255)
+        }
+        guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+              let image = CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32,
+                                  bytesPerRow: size * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                                  provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent) else {
+            throw NSError(domain: "Could not create landscape texture", code: 1)
+        }
+        let texture = try TextureResource(image: image, options: .init(semantic: .color))
+        var material = SimpleMaterial(color: .white, isMetallic: false)
+        material.color = .init(tint: .white, texture: .init(texture))
+        material.roughness = 1
+        return material
+    }
+
     @objc func showComparison() {
         guard benchmarkMode == nil else { return }
         stopFlight()
@@ -481,6 +547,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         forestFloor = nil
         forestMode = nil
         landscapeParts.removeAll()
+        landscapeSecondaryParts.removeAll()
         landscapeBatches.removeAll()
         comparisonFloor?.isEnabled = true
         originalTree?.isEnabled = true
@@ -584,12 +651,19 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             }
             let count = option("--landscape-count").flatMap(Int.init) ?? 50_000
             guard (1...200_000).contains(count) else { throw NSError(domain: "Landscape count must be 1...200000", code: 1) }
-            let terrain = LandscapeGeometry(seed: option("--landscape-seed").flatMap(UInt64.init) ?? 42)
+            let extentText = option("--landscape-extent")
+            guard let extent = extentText == nil ? Float(420) : extentText.flatMap(Float.init),
+                  extent.isFinite, (100...2_000).contains(extent) else {
+                throw NSError(domain: "Landscape extent must be 100...2000", code: 1)
+            }
+            let terrain = LandscapeGeometry(extent: extent, seed: option("--landscape-seed").flatMap(UInt64.init) ?? 42)
+            let treePoints = terrain.trees(count: count)
             let side = terrain.segments + 1
             let spacing = terrain.extent / Float(terrain.segments)
             var positions = [SIMD3<Float>]()
             var normals = [SIMD3<Float>]()
             var indices = [UInt32]()
+            var coordinates = [SIMD2<Float>]()
             for z in 0..<side {
                 for x in 0..<side {
                     let h = terrain.heights[z * side + x]
@@ -600,6 +674,10 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                     let back = terrain.heights[max(z - 1, 0) * side + x]
                     let front = terrain.heights[min(z + 1, side - 1) * side + x]
                     normals.append(simd_normalize([left - right, 2 * spacing, back - front]))
+                    if args.contains("--ground-shadows") {
+                        // Align CGImage scanlines with the terrain's Z direction.
+                        coordinates.append([Float(x) / Float(terrain.segments), 1 - Float(z) / Float(terrain.segments)])
+                    }
                     if x < terrain.segments && z < terrain.segments {
                         let a = UInt32(z * side + x), b = a + 1, c = a + UInt32(side), d = c + 1
                         indices += [a, c, b, b, c, d]
@@ -609,45 +687,59 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             var descriptor = MeshDescriptor(name: "procedural-landscape")
             descriptor.positions = .init(positions)
             descriptor.normals = .init(normals)
+            if !coordinates.isEmpty { descriptor.textureCoordinates = .init(coordinates) }
             descriptor.primitives = .triangles(indices)
             let terrainMesh = try MeshResource.generate(from: [descriptor])
             let terrainColor = NSColor(calibratedRed: 0.31, green: 0.43, blue: 0.22, alpha: 1)
-            let floor = ModelEntity(mesh: terrainMesh, materials: [SimpleMaterial(color: terrainColor, isMetallic: false)])
+            let ground = try args.contains("--ground-shadows")
+                ? makeShadowedGround(terrain: terrain, points: treePoints)
+                : SimpleMaterial(color: terrainColor, isMetallic: false)
+            let floor = ModelEntity(mesh: terrainMesh, materials: [ground])
             let treeCard = try makeGPUCard(singleBillboard: landscapeSingleBillboard)
-            guard let model = treeCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            guard let primary = treeCard.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            var models = [primary]
+            if secondaryAtlas != nil {
+                let secondary = try makeSecondaryGPUCard(singleBillboard: landscapeSingleBillboard)
+                guard let model = secondary.model else { throw NSError(domain: "Secondary tree model missing", code: 1) }
+                models.append(model)
+            }
             let trees = ModelEntity()
-            let chunkCount = 8
-            var chunks = Array(repeating: [SIMD3<Float>](), count: chunkCount * chunkCount)
-            for point in terrain.trees(count: count) {
+            let chunkCount = 8, variants = models.count
+            var chunks = Array(repeating: [SIMD3<Float>](), count: chunkCount * chunkCount * variants)
+            for (index, point) in treePoints.enumerated() {
                 let x = min(Int((point.x / terrain.extent + 0.5) * Float(chunkCount)), chunkCount - 1)
                 let z = min(Int((point.z / terrain.extent + 0.5) * Float(chunkCount)), chunkCount - 1)
-                chunks[z * chunkCount + x].append(point)
+                let variant = LandscapeGeometry.treeVariant(index: index, hasSecondary: variants > 1)
+                chunks[(z * chunkCount + x) * variants + variant].append(point)
             }
-            var parts = [ModelEntity]()
-            var batches = [(data: LowLevelInstanceData, bounds: BoundingBox)]()
-            let margin = 3 * atlas.orthoScale
+            var parts = [ModelEntity](), secondaryParts = [ModelEntity]()
+            var batches = [(data: LowLevelInstanceData, bounds: BoundingBox, variant: Int)]()
+            let margin = 3 * max(atlas.orthoScale, secondaryAtlas?.orthoScale ?? 0)
             for z in 0..<chunkCount {
                 for x in 0..<chunkCount {
-                    let points = chunks[z * chunkCount + x]
-                    guard !points.isEmpty else { continue }
-                    let data = try LowLevelInstanceData(instanceCount: points.count)
-                    data.withMutableTransforms { buffer in
-                        for (index, point) in points.enumerated() {
-                            var matrix = matrix_identity_float4x4
-                            matrix.columns.3 = [point.x, point.y, point.z, 1]
-                            buffer[index] = matrix
+                    for variant in 0..<variants {
+                        let points = chunks[(z * chunkCount + x) * variants + variant]
+                        guard !points.isEmpty else { continue }
+                        let data = try LowLevelInstanceData(instanceCount: points.count)
+                        data.withMutableTransforms { buffer in
+                            for (index, point) in points.enumerated() {
+                                var matrix = matrix_identity_float4x4
+                                matrix.columns.3 = [point.x, point.y, point.z, 1]
+                                buffer[index] = matrix
+                            }
                         }
+                        let half = terrain.extent / 2, chunkWidth = terrain.extent / Float(chunkCount)
+                        let xmin = -half + Float(x) * chunkWidth, zmin = -half + Float(z) * chunkWidth
+                        let bounds = BoundingBox(min: [xmin - margin, (terrain.heights.min() ?? 0) - margin, zmin - margin],
+                                                 max: [xmin + chunkWidth + margin, (terrain.heights.max() ?? 0) + margin,
+                                                       zmin + chunkWidth + margin])
+                        let model = models[variant]
+                        let part = ModelEntity(mesh: model.mesh, materials: model.materials)
+                        part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: bounds))
+                        trees.addChild(part)
+                        if variant == 0 { parts.append(part) } else { secondaryParts.append(part) }
+                        batches.append((data, bounds, variant))
                     }
-                    let half = terrain.extent / 2, chunkWidth = terrain.extent / Float(chunkCount)
-                    let xmin = -half + Float(x) * chunkWidth, zmin = -half + Float(z) * chunkWidth
-                    let bounds = BoundingBox(min: [xmin - margin, (terrain.heights.min() ?? 0) - margin, zmin - margin],
-                                             max: [xmin + chunkWidth + margin, (terrain.heights.max() ?? 0) + margin,
-                                                   zmin + chunkWidth + margin])
-                    let part = ModelEntity(mesh: model.mesh, materials: model.materials)
-                    part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data, bounds: bounds))
-                    trees.addChild(part)
-                    parts.append(part)
-                    batches.append((data, bounds))
                 }
             }
             forest?.removeFromParent()
@@ -662,6 +754,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             forestCount = count
             landscape = terrain
             landscapeParts = parts
+            landscapeSecondaryParts = secondaryParts
             landscapeBatches = batches
             geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
             landscapeDistance = 180
@@ -683,26 +776,35 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
             return
         }
         guard single != landscapeSingleBillboard else { return }
-        let previousMaterial = gpuMaterial
+        let previousMaterial = gpuMaterial, previousSecondaryMaterial = secondaryMaterial
         do {
             let card = try makeGPUCard(singleBillboard: single)
-            guard let model = card.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            guard let primary = card.model else { throw NSError(domain: "GPU tree model missing", code: 1) }
+            var models = [primary]
+            if secondaryAtlas != nil {
+                let secondary = try makeSecondaryGPUCard(singleBillboard: single)
+                guard let model = secondary.model else { throw NSError(domain: "Secondary tree model missing", code: 1) }
+                models.append(model)
+            }
             let trees = ModelEntity()
-            var parts = [ModelEntity]()
+            var parts = [ModelEntity](), secondaryParts = [ModelEntity]()
             for batch in landscapeBatches {
+                let model = models[batch.variant]
                 let part = ModelEntity(mesh: model.mesh, materials: model.materials)
                 part.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: batch.data, bounds: batch.bounds))
                 trees.addChild(part)
-                parts.append(part)
+                if batch.variant == 0 { parts.append(part) } else { secondaryParts.append(part) }
             }
             forest?.removeFromParent()
             forest = trees
             landscapeParts = parts
+            landscapeSecondaryParts = secondaryParts
             landscapeSingleBillboard = single
             root.addChild(trees)
             try updateView()
         } catch {
             gpuMaterial = previousMaterial
+            secondaryMaterial = previousSecondaryMaterial
             geometryControl.selectedSegment = landscapeSingleBillboard ? 0 : 1
             status.stringValue = "Geometry switch error: \(error)"
             NSLog("Geometry switch failed: %@", String(describing: error))
@@ -815,7 +917,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         benchmarkActive = true
         benchmarkCount = forestCount
         benchmarkLayout = "terrain-flight"
-        benchmarkEntities = landscapeParts
+        benchmarkEntities = landscapeParts + landscapeSecondaryParts
         benchmarkThermalStart = ProcessInfo.processInfo.thermalState.rawValue
         flightBenchmarkStarted = false
         flightBenchmarkBins = Array(repeating: [], count: max(1, Int(ceil(benchmarkDuration / 10))))
@@ -836,7 +938,7 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
         benchmarkActive = true
         benchmarkCount = forestCount
         benchmarkLayout = "terrain-\(preset)"
-        benchmarkEntities = landscapeParts
+        benchmarkEntities = landscapeParts + landscapeSecondaryParts
         // Keep both variants actively rendering with the same almost-stationary camera.
         let originalAngle = angle
         let start = ProcessInfo.processInfo.systemUptime
@@ -1030,9 +1132,15 @@ final class ImpostorLab: NSObject, NSApplicationDelegate {
                 for part in landscapeParts { part.model?.materials = [material] }
                 gpuMaterial = material
             }
+            if var material = secondaryMaterial, let secondaryAtlas {
+                material.custom.value = [cameraPosition.x, cameraPosition.y, cameraPosition.z, secondaryAtlas.orthoScale]
+                for part in landscapeSecondaryParts { part.model?.materials = [material] }
+                secondaryMaterial = material
+            }
             let geometry = landscapeSingleBillboard ? "1 billboard" : "8 strips"
             let motion = flightStartedAt != nil || flightSnapshotTime != nil ? "loop flight" : "rotate or orbit"
-            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · \(geometry) · seed \(terrain.seed) · \(motion)"
+            let species = secondaryAtlas == nil ? "1 type" : "2 types"
+            status.stringValue = "Procedural landscape · \(forestCount) GPU impostors · \(species) · \(geometry) · seed \(terrain.seed) · \(motion)"
             return
         }
         if let forestMode {

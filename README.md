@@ -60,6 +60,10 @@ camera route; optional Metal HUD logs can be analyzed with
 `Tools/analyze_flight_hud.py`. See [benchmark notes](docs/benchmarks.md) for
 measurement conditions and limitations.
 
+For an optional mixed-species landscape with pre-baked sunlight and approximate
+static ground shadows, see [the lit landscape setup](docs/lit-landscape.md).
+This separate scene uses a larger extent and is not comparable to the benchmark.
+
 The **TreeImpostorIOS** target contains a separate touch-controlled iOS 26+
 probe; select three or 400 trees and drag to rotate. A Debug build has been
 installed and launched on a physical iPhone Air; visual comparison and
