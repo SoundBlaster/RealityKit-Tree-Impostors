@@ -374,12 +374,12 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
     float3 dir = normalize(kareliaFirFacingVector(towardEye / scale));
     float2 encoded = encode(dir);
     int2 tile = selectNearest(encoded).a;
-    auto metadata = params.textures().custom();
     float2 uv = params.geometry().uv0();
-    float2 offset = uv - root(metadata, tile);
-    offset.y *= viewCos(encoded, true) / max(frameCos(metadata, tile), 0.05);
+    // The group atlas is centered 0.42 source-frame heights above its root.
+    float span = lod.y > 22.0 ? 3.9 : 2.3;
+    float2 offset = (uv - 0.5) * span;
     float3 right = horizontalRight(dir);
-    float3 world = base + (right * offset.x + cross(dir, right) * offset.y) * scale * lod.x;
+    float3 world = base + (float3(0, 0.42, 0) + right * offset.x + cross(dir, right) * offset.y) * scale * lod.x;
     params.geometry().set_world_position_offset(world - params.geometry().world_position());
     float2 atlasUV = (float2(tile) + uv) / float(grid);
     params.geometry().set_uv0(float2((atlasUV.x + taigaSpecies(base.xz)) / 3.0, 1.0 - atlasUV.y));

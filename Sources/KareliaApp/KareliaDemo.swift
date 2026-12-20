@@ -436,6 +436,10 @@ private final class KareliaController: ObservableObject {
         let quadMesh = try MeshResource.generate(from: [quad])
         for level in KareliaForestTile.Level.allCases {
             var far = try firMaterial("kareliaDistantFirGeometry", "kareliaDistantFirSurface")
+            let name = level == .middle ? "taiga-stand-middle" : "taiga-stand-horizon"
+            let stand = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
+                                                 options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll))
+            far.baseColor = .init(tint: .white, texture: .init(stand))
             far.custom.value = [atlasScale, level.reach / 100, Self.noLocalPage, Self.noLocalPage]
             distantModels[level] = ModelComponent(mesh: quadMesh, materials: [far])
         }
