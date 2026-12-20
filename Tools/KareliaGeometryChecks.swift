@@ -266,6 +266,13 @@ private extension KareliaForestPlan {
         let reach: Float = 6800
         let outer = KareliaForestTile(x: Int(reach) / KareliaForestTile.side, z: 0, level: .horizon)
         precondition(ground.distantTiles(extent: extent).contains(outer) && outer.level.reach >= reach)
+        // CPU mesh batches and the Metal atlas use the same signed cell hash.
+        let species = (-80..<80).flatMap { x in (-80..<80).map { z in
+            KareliaForestPlan.speciesIndex(worldXZ: [Float(x) / 25, Float(z) / 25])
+        } }
+        let pineCount = species.filter { $0 == 0 }.count
+        let spruceCount = species.filter { $0 == 1 }.count
+        precondition(Set(species) == [0, 1, 2] && pineCount > spruceCount && spruceCount > species.count / 4)
         let middle = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover)
         let horizon = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover)
         let allSites = Set((middle + horizon).map(\.position))

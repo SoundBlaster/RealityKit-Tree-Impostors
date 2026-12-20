@@ -165,6 +165,10 @@ inline float stemNoise(float2 worldXZ) {
     h = (h ^ (h >> 16)) * 0x7feb352du;
     return float(h >> 8) / 16777216.0;
 }
+inline float taigaSpecies(float2 worldXZ) {
+    float n = stemNoise(worldXZ);
+    return n < 0.48 ? 0 : (n < 0.84 ? 1 : 2);
+}
 // Scene units are 100 metres. Both representations use the same screen-door mask.
 constexpr float firMeshCoverage(float distance) {
     if (distance <= 0.32f) return 1.0f;
@@ -236,14 +240,14 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     growBounds(metadata, s.c, s.weights.z, y0, y1, cosine, left, rightEdge);
     if (rightEdge < left) { left = 0; rightEdge = 0; }
     // One texel of conservative padding avoids clipping antialiasing.
-    float tileSize = float(params.textures().base_color().get_width()) / float(grid);
+    float tileSize = float(params.textures().base_color().get_height()) / float(grid);
     left -= 1.0 / tileSize; rightEdge += 1.0 / tileSize;
     float x = (corner == 0 || corner == 3) ? left : rightEdge;
     float y = corner < 2 ? y0 : y1;
     float3 target = origin + (right * x + up * y) * scale * instanceScale;
     params.geometry().set_world_position_offset(target - params.geometry().world_position());
     params.geometry().set_uv0(float2(x, y));
-    params.geometry().set_color(float4(encoded, visibility, 1));
+    params.geometry().set_color(float4(encoded, visibility, karelia ? 0.5 * taigaSpecies(origin.xz) : 1.0));
 }
 
 [[visible]]
@@ -286,12 +290,13 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
                                    centerHeight, params.textures().emissive_color(), local, depthIterations);
         }
         bool inside = all(local >= 0.0) && all(local <= 1.0);
-        float tileSize = float(atlas.get_width()) / float(grid);
+        float tileSize = float(atlas.get_height()) / float(grid);
         float2 safe = clamp(local, 0.5 / tileSize, 1.0 - 0.5 / tileSize);
         float2 atlasUV = (float2(tiles[i]) + safe) / float(grid);
         // Direct Metal texture coordinates have the opposite vertical origin
         // to RealityKit's built-in material path used by the CPU reference.
         atlasUV.y = 1.0 - atlasUV.y;
+        if (karelia) atlasUV.x = (atlasUV.x + round(2.0 * params.geometry().color().a)) / 3.0;
         half4 pixel = atlas.sample(linear, atlasUV);
         half alpha = inside ? pixel.a : half(0);
         half weight = half(s.weights[i]);
@@ -301,7 +306,7 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
     params.surface().set_emissive_color(result.rgb / max(result.a, half(0.0001)));
     // CustomMaterial does not automatically apply its opacity threshold.
     // Discard uncovered fragments so they cannot write card-shaped depth.
-    float tileSize = float(atlas.get_width()) / float(grid);
+    float tileSize = float(atlas.get_height()) / float(grid);
     float2 cell = floor(xy * tileSize);
     float noise = fract(52.9829189 * fract(dot(cell, float2(0.06711056, 0.00583715))));
     const half cutoff = softAlpha ? half(1.0 / 255.0) :
@@ -333,13 +338,14 @@ void kareliaMeshFirSurface(realitykit::surface_parameters params) {
     if (lodDither(params.geometry().screen_position().xy) < 1.0 - params.geometry().color().r) discard_fragment();
     constexpr sampler foliage(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     float2 uv = params.geometry().uv0();
-    if (params.textures().custom().sample(foliage, uv).r < 0.35h) discard_fragment();
-    half3 color = params.textures().base_color().sample(foliage, uv).rgb;
-    float3 normal = normalize(params.geometry().normal());
-    float sun = dot(normal, normalize(float3(-0.4, 0.8, 0.3)));
-    // Two-sided sprigs transmit sunlight; the solid trunk has a shaded side.
-    float light = uv.x < 0.13 ? max(0.0, sun) : abs(sun);
-    params.surface().set_emissive_color(color * half(0.58 + 0.42 * light));
+    bool bark = uv.x < -64.0;
+    float2 st = float2(uv.x, 1.0 - uv.y);
+    half4 pixel = bark ? params.textures().custom().sample(foliage, fract(st)) :
+                         params.textures().base_color().sample(foliage, st);
+    if (!bark && pixel.a < 0.43h) discard_fragment();
+    float sun = dot(normalize(params.geometry().normal()), normalize(float3(-0.4, 0.8, 0.3)));
+    float light = bark ? max(0.0, sun) : abs(sun);
+    params.surface().set_emissive_color(pixel.rgb * half(0.64 + 0.36 * light));
     params.surface().set_opacity(1);
 }
 
@@ -376,7 +382,7 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
     float3 world = base + (right * offset.x + cross(dir, right) * offset.y) * scale * lod.x;
     params.geometry().set_world_position_offset(world - params.geometry().world_position());
     float2 atlasUV = (float2(tile) + uv) / float(grid);
-    params.geometry().set_uv0(float2(atlasUV.x, 1.0 - atlasUV.y));
+    params.geometry().set_uv0(float2((atlasUV.x + taigaSpecies(base.xz)) / 3.0, 1.0 - atlasUV.y));
     params.geometry().set_color(float4(nearCoverage, farCoverage, 0, 1));
 }
 

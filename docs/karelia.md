@@ -433,3 +433,31 @@ python Tools/karelia/build_waterline.py Resources/Karelia --out /path/to/staged/
 cp /path/to/staged/waterline/{shore-water.json,shore-water.u8,shore-summer.png} Resources/Karelia/
 python Tools/karelia/verify_dataset.py Resources/Karelia
 ```
+
+### Northern taiga vegetation
+
+The canopy mixes Scots pine, Norway spruce and downy birch. Each world cell
+gets a stable illustrative species from its coordinates. The intended mix is
+48% pine, 36% spruce and 16% birch across forest sites. These proportions
+are an art choice. Satellite land cover and canopy density still determine
+where trees may grow. Wetland shrubs use dwarf birch, other shrub patches
+use common heather. Individual stems and shrub species are procedural.
+
+Within 32 m the renderer uses instanced TreeGen meshes. Between 32 and 50 m
+it blends into an eight-by-eight upper-hemisphere impostor per species. The
+three atlases share one texture and conservative strip bounds computed from
+the union of their alpha masks. Shrubs use separate side and overhead renders.
+
+Assets were generated with ProcThreeTree 2.0.1 at revision
+`030f6b37914b18843d5554ba07b8ed95cc1c8495`. Species and seeds are in
+`Tools/karelia/bake_taiga.mjs`. To regenerate, use a prepared TreeGen lab
+with Three.js, Playwright and Chrome. From the repository root run
+
+```sh
+node Tools/karelia/bake_taiga.mjs "$TREEGEN_LAB" "$SCRATCH"
+python3 Tools/karelia/pack_taiga.py "$SCRATCH" Resources/Karelia
+```
+
+The packer uses Pillow, NumPy and Apple's usdcat. It normalizes each mesh to
+unit height at its planting pivot, then the renderer applies the stand's
+existing height and width variation.

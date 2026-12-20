@@ -87,9 +87,11 @@ struct KareliaGroundBatch {
                 positions.append(contentsOf: [a, b, c]); indices.append(contentsOf: [start, start + 1, start + 2])
                 texcoords.append(contentsOf: [ua, ub, uc])
             }
-            func card(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>) {
-                triangle(a, b, c, [0, 0], [1, 0], [1, 1])
-                triangle(a, c, d, [0, 0], [1, 1], [0, 1])
+            func card(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>, _ d: SIMD3<Float>,
+                      origin: SIMD2<Float> = .zero, span: Float = 1) {
+                let br = origin + [span, 0], tr = origin + span, tl = origin + [0, span]
+                triangle(a, b, c, origin, br, tr)
+                triangle(a, c, d, origin, tr, tl)
             }
             for item in points where item.kind == kind {
                 if Task.isCancelled { return [] }
@@ -100,13 +102,16 @@ struct KareliaGroundBatch {
                 let base = SIMD3<Float>(x, ground, z)
                 switch kind {
                 case .grass, .shrub:
-                    let r = size * (kind == .grass ? 0.8 : 1.2)
-                    let h = size * (kind == .grass ? 0.55 : 1.0)
-                    card(base + [-r, 0, 0], base + [r, 0, 0], base + [r, h, 0], base + [-r, h, 0])
-                    card(base + [0, 0, -r], base + [0, 0, r], base + [0, h, r], base + [0, h, -r])
+                    let bog = kind == .shrub && cover.value(east: p.x, south: p.y) == 3
+                    let r = size * (kind == .grass ? 0.8 : (bog ? 1.1 : 0.65))
+                    let h = size * (kind == .grass ? 0.55 : (bog ? 1.1 : 0.55))
+                    let side = SIMD2<Float>(bog ? 0.5 : 0, kind == .shrub ? 0.5 : 0)
+                    let span: Float = kind == .shrub ? 0.5 : 1
+                    card(base + [-r, 0, 0], base + [r, 0, 0], base + [r, h, 0], base + [-r, h, 0], origin: side, span: span)
+                    card(base + [0, 0, -r], base + [0, 0, r], base + [0, h, r], base + [0, h, -r], origin: side, span: span)
                     if kind == .shrub {
                         let y = h * 0.5
-                        card(base + [-r, y, -r], base + [r, y, -r], base + [r, y, r], base + [-r, y, r])
+                        card(base + [-r, y, -r], base + [r, y, -r], base + [r, y, r], base + [-r, y, r], origin: [side.x, 0], span: span)
                     }
                 case .stone:
                     let top = base + SIMD3<Float>(0, size * 0.45, 0)
