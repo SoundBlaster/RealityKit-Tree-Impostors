@@ -5,19 +5,36 @@ import {resolve} from 'node:path';
 const [labPath, workPath] = process.argv.slice(2);
 const lab = resolve(labPath), work = resolve(workPath);
 const revision = readFileSync(resolve(lab, 'revision.txt'), 'utf8').trim();
-if (revision !== '030f6b37914b18843d5554ba07b8ed95cc1c8495') throw Error('Unexpected TreeGen revision');
-const {chromium} = createRequire(resolve(lab, 'package.json'))('playwright-core');
+if (revision !== '1f01a078431417b9f16c0e23292354a81f133fa9') throw Error('Unexpected TreeGen revision');
+const require = createRequire(resolve(lab, 'package.json'));
+const {chromium} = require('playwright-core');
+const exporter = await require('esbuild').build({
+    entryPoints: [resolve(lab, 'source/editor/export.js')],
+    bundle: true, format: 'esm', external: ['three'], write: false
+});
 for (const dir of ['canopy', 'review', 'shrubs', 'tmp']) mkdirSync(resolve(work, dir), {recursive:true});
 process.env.TMPDIR = resolve(work, 'tmp');
 const browser = await chromium.launch({executablePath: process.env.CHROME_BIN || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'});
 try {
     const page = await browser.newPage();
-    const imports = {three:'/node_modules/three/build/three.module.js', 'three/addons/':'/node_modules/three/examples/jsm/', fflate:'/node_modules/fflate/esm/browser.js'};
+    page.on("requestfailed", request => console.warn(request.url()));
+    const imports = {
+        three: '/node_modules/three/build/three.module.js',
+        'three/src/': '/node_modules/three/src/',
+        'three/addons/': '/node_modules/three/examples/jsm/',
+        fflate: '/node_modules/fflate/esm/browser.js'
+    };
     await page.route('**/*', route => {
         const url = new URL(route.request().url());
         if (url.origin !== 'http://plants.local') return route.abort();
+        if (url.pathname === '/source/editor/export.js') {
+            return route.fulfill({body: exporter.outputFiles[0].text, contentType: 'application/javascript'});
+        }
+        if (url.pathname === "/source/docs/phenology/michigan-phenology.json") {
+            return route.fulfill({path: resolve(lab, "." + url.pathname), contentType: "application/json"});
+        }
         if (url.pathname === '/') return route.fulfill({contentType:'text/html', body:'<script type="importmap">'+JSON.stringify({imports})+'</script>'});
-        if (!/^\/(source\/(src|editor)|node_modules\/(three|fflate))\/[\w./-]+\.js$/.test(url.pathname)) return route.abort();
+        if (!/^\/(source\/(src|editor)|node_modules\/(three|fflate|@comfyorg\/fbx-exporter-three))\/[\w./-]+\.js$/.test(url.pathname)) return route.abort();
         return route.fulfill({path:resolve(lab, '.'+url.pathname), contentType:'application/javascript'});
     });
     await page.goto('http://plants.local');

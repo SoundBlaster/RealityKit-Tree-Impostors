@@ -448,12 +448,13 @@ it blends into an eight-by-eight upper-hemisphere impostor per species. The
 three atlases share one texture and conservative strip bounds computed from
 the union of their alpha masks. Shrubs use separate side and overhead renders.
 
-Assets were generated with ProcThreeTree 2.0.1 at revision
-`030f6b37914b18843d5554ba07b8ed95cc1c8495`. Species and seeds are in
+Assets were generated with ProcThreeTree 2.27.0 at revision
+`1f01a078431417b9f16c0e23292354a81f133fa9`. Species and seeds are in
 `Tools/karelia/bake_taiga.mjs`. To regenerate, use a prepared TreeGen lab
-with Three.js, Playwright and Chrome. From the repository root run
+with the source in `source/`, its commit in `revision.txt` and Chrome installed. From the repository root run
 
 ```sh
+npm install --prefix "$TREEGEN_LAB" --save-exact three@0.187.0 playwright-core@1.56.1 fflate@0.8.4 esbuild@0.28.2 lucide@1.90.0 @comfyorg/fbx-exporter-three@1.0.2
 node Tools/karelia/bake_taiga.mjs "$TREEGEN_LAB" "$SCRATCH"
 python3 Tools/karelia/pack_taiga.py "$SCRATCH" Resources/Karelia
 python3 Tools/karelia/bake_stands.py

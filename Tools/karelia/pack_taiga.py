@@ -48,14 +48,17 @@ def pack_mesh(glb, target, scratch):
             uv = attr(attrs["TEXCOORD_0"]).copy()
             mat = meta["materials"][part["material"]]
             name = mat["name"]
-            assert name in ("bark", "leaf")
+            assert name in ("bark", "leaf", "Bark collars")
             # The bark repeats. A separate UV range selects its texture in the shader.
-            if name == "bark":
+            if name != "leaf":
                 uv[:, 0] -= 128
             uv[:, 1] = 1 - uv[:, 1]
             coords.append(uv)
             triangles.extend((attr(part["indices"]).ravel().astype(int) + vertex_count).tolist())
             vertex_count += len(p)
+            # Junctions retain the original bark UV0. The runtime has one bark texture.
+            if name == "Bark collars":
+                continue
             tex = mat["pbrMetallicRoughness"]["baseColorTexture"]["index"]
             image = meta["images"][meta["textures"][tex]["source"]]
             rgba = Image.open(io.BytesIO(buffer(image["bufferView"]))).convert("RGBA")
