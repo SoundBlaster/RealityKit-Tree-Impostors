@@ -74,9 +74,9 @@ inline float viewCos(float2 encoded, bool karelia = false) {
     float2 ab = encoded * 2.0 - 1.0;
     float2 xy = float2(ab.x + ab.y, ab.x - ab.y) * 0.5;
     float z = max(0.0, 1.0 - abs(xy.x) - abs(xy.y));
-    // The nearest baked elevation has a horizontal:vertical ratio of 1:(grid - 1).
+    // The highest Karelia ring is baked at 80 degrees.
     // At the zenith keep that crown footprint instead of squeezing it into a line.
-    float minimum = karelia ? rsqrt(1.0f + float((grid - 1) * (grid - 1))) : 0.05f;
+    float minimum = karelia ? 0.17364818f : 0.05f;
     return max(length(xy) / max(length(float3(xy, z)), 1e-6), minimum);
 }
 
@@ -86,6 +86,16 @@ inline float3 decodeDirection(float2 encoded) {
     float2 xy = float2(ab.x + ab.y, ab.x - ab.y) * 0.5;
     float z = max(0.0, 1.0 - abs(xy.x) - abs(xy.y));
     return normalize(float3(xy.x, z, -xy.y));
+}
+
+// Inverse of bake_taiga.mjs. Preserve the original direction for projection.
+inline float2 taigaAtlas(float3 dir) {
+    float2 bearing = float2(dir.x - dir.z, dir.x + dir.z);
+    float extent = max(abs(bearing.x), abs(bearing.y));
+    if (extent < 1e-6) return float2(0.5625, 0.4375);
+    float elevation = asin(clamp(dir.y, 0.0, 1.0)) * 57.2957795;
+    float ring = min(elevation / 20.0, 1.0) + clamp((elevation - 20.0) / 30.0, 0.0, 2.0);
+    return 0.5 + bearing / extent * ((3.5 - ring) / 8.0);
 }
 
 inline float3 horizontalRight(float3 direction) {
@@ -165,6 +175,10 @@ inline float stemNoise(float2 worldXZ) {
     h = (h ^ (h >> 16)) * 0x7feb352du;
     return float(h >> 8) / 16777216.0;
 }
+inline float taigaSpecies(float2 worldXZ) {
+    float n = stemNoise(worldXZ);
+    return n < 0.48 ? 0 : (n < 0.84 ? 1 : 2);
+}
 // Scene units are 100 metres. Both representations use the same screen-door mask.
 constexpr float firMeshCoverage(float distance) {
     if (distance <= 0.32f) return 1.0f;
@@ -219,7 +233,7 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     else right = normalize(right);
     float3 up = normalize(cross(dir, right));
     float2 encoded = encode(dir);
-    Selection s = selectMode(encoded, mode);
+    Selection s = selectMode(karelia ? taigaAtlas(decodeDirection(encoded)) : encoded, mode);
     float2 identity = params.geometry().uv0();
     int band = clamp(int(round(identity.y)), 0, 7);
     int corner = clamp(int(round(identity.x)), 0, 3);
@@ -236,14 +250,14 @@ inline void positionTree(realitykit::geometry_parameters params, int mode, bool 
     growBounds(metadata, s.c, s.weights.z, y0, y1, cosine, left, rightEdge);
     if (rightEdge < left) { left = 0; rightEdge = 0; }
     // One texel of conservative padding avoids clipping antialiasing.
-    float tileSize = float(params.textures().base_color().get_width()) / float(grid);
+    float tileSize = float(params.textures().base_color().get_height()) / float(grid);
     left -= 1.0 / tileSize; rightEdge += 1.0 / tileSize;
     float x = (corner == 0 || corner == 3) ? left : rightEdge;
     float y = corner < 2 ? y0 : y1;
     float3 target = origin + (right * x + up * y) * scale * instanceScale;
     params.geometry().set_world_position_offset(target - params.geometry().world_position());
     params.geometry().set_uv0(float2(x, y));
-    params.geometry().set_color(float4(encoded, visibility, 1));
+    params.geometry().set_color(float4(encoded, visibility, karelia ? 0.5 * taigaSpecies(origin.xz) : 1.0));
 }
 
 [[visible]]
@@ -268,7 +282,8 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
                       bool dither = false, bool softAlpha = false, bool karelia = false) {
     using namespace impostor;
     constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::none);
-    Selection s = selectMode(params.geometry().color().xy, mode);
+    float2 encoded = params.geometry().color().xy;
+    Selection s = selectMode(karelia ? taigaAtlas(decodeDirection(encoded)) : encoded, mode);
     float2 xy = params.geometry().uv0();
     auto metadata = params.textures().custom();
     auto atlas = params.textures().base_color();
@@ -286,12 +301,13 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
                                    centerHeight, params.textures().emissive_color(), local, depthIterations);
         }
         bool inside = all(local >= 0.0) && all(local <= 1.0);
-        float tileSize = float(atlas.get_width()) / float(grid);
+        float tileSize = float(atlas.get_height()) / float(grid);
         float2 safe = clamp(local, 0.5 / tileSize, 1.0 - 0.5 / tileSize);
         float2 atlasUV = (float2(tiles[i]) + safe) / float(grid);
         // Direct Metal texture coordinates have the opposite vertical origin
         // to RealityKit's built-in material path used by the CPU reference.
         atlasUV.y = 1.0 - atlasUV.y;
+        if (karelia) atlasUV.x = (atlasUV.x + round(2.0 * params.geometry().color().a)) / 3.0;
         half4 pixel = atlas.sample(linear, atlasUV);
         half alpha = inside ? pixel.a : half(0);
         half weight = half(s.weights[i]);
@@ -301,7 +317,7 @@ inline void shadeTree(realitykit::surface_parameters params, int depthIterations
     params.surface().set_emissive_color(result.rgb / max(result.a, half(0.0001)));
     // CustomMaterial does not automatically apply its opacity threshold.
     // Discard uncovered fragments so they cannot write card-shaped depth.
-    float tileSize = float(atlas.get_width()) / float(grid);
+    float tileSize = float(atlas.get_height()) / float(grid);
     float2 cell = floor(xy * tileSize);
     float noise = fract(52.9829189 * fract(dot(cell, float2(0.06711056, 0.00583715))));
     const half cutoff = softAlpha ? half(1.0 / 255.0) :
@@ -333,13 +349,14 @@ void kareliaMeshFirSurface(realitykit::surface_parameters params) {
     if (lodDither(params.geometry().screen_position().xy) < 1.0 - params.geometry().color().r) discard_fragment();
     constexpr sampler foliage(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     float2 uv = params.geometry().uv0();
-    if (params.textures().custom().sample(foliage, uv).r < 0.35h) discard_fragment();
-    half3 color = params.textures().base_color().sample(foliage, uv).rgb;
-    float3 normal = normalize(params.geometry().normal());
-    float sun = dot(normal, normalize(float3(-0.4, 0.8, 0.3)));
-    // Two-sided sprigs transmit sunlight; the solid trunk has a shaded side.
-    float light = uv.x < 0.13 ? max(0.0, sun) : abs(sun);
-    params.surface().set_emissive_color(color * half(0.58 + 0.42 * light));
+    bool bark = uv.x < -64.0;
+    float2 st = float2(uv.x, 1.0 - uv.y);
+    half4 pixel = bark ? params.textures().custom().sample(foliage, fract(st)) :
+                         params.textures().base_color().sample(foliage, st);
+    if (!bark && pixel.a < 0.43h) discard_fragment();
+    float sun = dot(normalize(params.geometry().normal()), normalize(float3(-0.4, 0.8, 0.3)));
+    float light = bark ? max(0.0, sun) : abs(sun);
+    params.surface().set_emissive_color(pixel.rgb * half(0.64 + 0.36 * light));
     params.surface().set_opacity(1);
 }
 
@@ -366,17 +383,16 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
     }
     float3 scale = float3(length(mw[0].xyz), length(mw[1].xyz), length(mw[2].xyz));
     float3 dir = normalize(kareliaFirFacingVector(towardEye / scale));
-    float2 encoded = encode(dir);
-    int2 tile = selectNearest(encoded).a;
-    auto metadata = params.textures().custom();
+    int2 tile = int2(floor(taigaAtlas(dir) * float(grid)));
     float2 uv = params.geometry().uv0();
-    float2 offset = uv - root(metadata, tile);
-    offset.y *= viewCos(encoded, true) / max(frameCos(metadata, tile), 0.05);
+    // The group atlas is centered 0.42 source-frame heights above its root.
+    float span = lod.y > 22.0 ? 3.9 : 2.3;
+    float2 offset = (uv - 0.5) * span;
     float3 right = horizontalRight(dir);
-    float3 world = base + (right * offset.x + cross(dir, right) * offset.y) * scale * lod.x;
+    float3 world = base + (float3(0, 0.42, 0) + right * offset.x + cross(dir, right) * offset.y) * scale * lod.x;
     params.geometry().set_world_position_offset(world - params.geometry().world_position());
     float2 atlasUV = (float2(tile) + uv) / float(grid);
-    params.geometry().set_uv0(float2(atlasUV.x, 1.0 - atlasUV.y));
+    params.geometry().set_uv0(float2((atlasUV.x + taigaSpecies(base.xz)) / 3.0, 1.0 - atlasUV.y));
     params.geometry().set_color(float4(nearCoverage, farCoverage, 0, 1));
 }
 

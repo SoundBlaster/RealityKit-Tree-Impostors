@@ -450,6 +450,16 @@ struct KareliaForestPlan: Equatable {
             && min(maxZ, next.maxZ) - max(minZ, next.minZ) > (maxZ - minZ) / 2)
     }
 
+    // Match stemNoise in Metal; worldXZ is in scene units (100 m).
+    static func speciesIndex(worldXZ: SIMD2<Float>) -> Int {
+        let cell = floor(worldXZ * 25)
+        var h = UInt32(truncatingIfNeeded: Int(cell.x)) &* 0x9e3779b9
+        h ^= UInt32(truncatingIfNeeded: Int(cell.y)) &* 0x85ebca6b
+        h = (h ^ (h >> 16)) &* 0x7feb352d
+        let n = Float(h >> 8) / 16777216
+        return n < 0.48 ? 0 : (n < 0.84 ? 1 : 2)
+    }
+
     struct Tree: Equatable {
         let position: SIMD2<Float>
         let heightScale: Float

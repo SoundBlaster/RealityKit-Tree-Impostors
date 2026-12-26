@@ -78,7 +78,8 @@ private final class KareliaController: ObservableObject {
     var shoreFocus = SIMD2<Float>.zero
     @Published var fineReliefEnabled = true
     var trees: ModelEntity?
-    private let closeFirs = ModelEntity()
+    private var closeTrees = [ModelEntity]()
+    private var matureTreeHeight: Float = 0
     private var firBuckets = [SIMD2<Int>: [simd_float4x4]]()
     private var closeFirCell: SIMD3<Int>?
     var treeMaterial: CustomMaterial?
@@ -282,7 +283,7 @@ private final class KareliaController: ObservableObject {
                                                      options: .init(semantic: .color))
         let plantTexture = try TextureResource.load(contentsOf: asset("ground-grass-cutout", "png", subdirectory: "Karelia"),
                                                     options: .init(semantic: .color))
-        let shrubTexture = try TextureResource.load(contentsOf: asset("ground-shrub-cutout", "png", subdirectory: "Karelia"),
+        let shrubTexture = try TextureResource.load(contentsOf: asset("taiga-shrubs", "png", subdirectory: "Karelia"),
                                                     options: .init(semantic: .color))
         let stoneTexture = try TextureResource.load(contentsOf: asset("ground-stone", "jpg", subdirectory: "Karelia"),
                                                     options: .init(semantic: .color))
@@ -390,8 +391,8 @@ private final class KareliaController: ObservableObject {
         // The fir fixture was prepared at 24% scale; enlarge it for plausible mature trees.
         atlasScale = tree.orthoScale * 3 / 100
         let (entity, material) = try GPUImpostor.make(scale: atlasScale,
-            atlasURL: asset("atlas", "png", subdirectory: "KareliaTree"),
-            metadataURL: asset("metadata", "png", subdirectory: "KareliaTree"), focusedView: true)
+            atlasURL: asset("taiga-canopy", "png", subdirectory: "Karelia"),
+            metadataURL: asset("taiga-metadata", "png", subdirectory: "Karelia"), focusedView: true)
         shadowStamp = try KareliaShadowStamp(resources: asset("manifest", "json", subdirectory: "KareliaTree").deletingLastPathComponent())
         trees = entity
         func firMaterial(_ geometry: String, _ surface: String) throws -> CustomMaterial {
@@ -406,18 +407,26 @@ private final class KareliaController: ObservableObject {
             return fir
         }
         let nearMaterial = try firMaterial("kareliaNearFirGeometry", "kareliaNearFirSurface")
-        var closeMaterial = try firMaterial("kareliaMeshFirGeometry", "kareliaMeshFirSurface")
-        let twig = try TextureResource.load(contentsOf: asset("fir_tree_01_twig_diff_1k", "jpg", subdirectory: "KareliaTree"),
-                                             options: .init(semantic: .color))
-        let mask = try TextureResource.load(contentsOf: asset("fir_tree_01_twig_alpha_1k", "png", subdirectory: "KareliaTree"),
-                                            options: .init(semantic: .raw))
-        closeMaterial.blending = .opaque
-        closeMaterial.baseColor = .init(tint: .white, texture: .init(twig))
-        closeMaterial.custom.texture = .init(mask)
-        closeFirs.model = ModelComponent(mesh: try makeKareliaFirMesh(height: 2 * tree.centerHeight * 3 / 100),
-                                         materials: [closeMaterial])
-        closeFirs.isEnabled = false
-        anchor.addChild(closeFirs)
+        matureTreeHeight = 2 * tree.centerHeight * 3 / 100
+        for species in ["pine", "spruce", "birch"] {
+            let prefix = "taiga-" + species
+            let meshURL = try asset(prefix, "usdc", subdirectory: "Karelia")
+            guard let mesh = try ModelEntity.loadModel(contentsOf: meshURL).model?.mesh else {
+                throw NSError(domain: "Missing TreeGen mesh: \(species)", code: 1)
+            }
+            var close = try firMaterial("kareliaMeshFirGeometry", "kareliaMeshFirSurface")
+            let leaf = try TextureResource.load(contentsOf: asset(prefix + "-leaf", "png", subdirectory: "Karelia"),
+                                                options: .init(semantic: .color))
+            let bark = try TextureResource.load(contentsOf: asset(prefix + "-bark", "png", subdirectory: "Karelia"),
+                                                options: .init(semantic: .color))
+            close.baseColor = .init(tint: .white, texture: .init(leaf))
+            close.custom.texture = .init(bark)
+            close.blending = .opaque
+            let plant = ModelEntity(mesh: mesh, materials: [close])
+            plant.isEnabled = false
+            anchor.addChild(plant)
+            closeTrees.append(plant)
+        }
         treeMaterial = nearMaterial
         entity.model?.materials = [nearMaterial]
         var quad = MeshDescriptor(name: "Karelia distant fir")
@@ -427,6 +436,10 @@ private final class KareliaController: ObservableObject {
         let quadMesh = try MeshResource.generate(from: [quad])
         for level in KareliaForestTile.Level.allCases {
             var far = try firMaterial("kareliaDistantFirGeometry", "kareliaDistantFirSurface")
+            let name = level == .middle ? "taiga-stand-middle" : "taiga-stand-horizon"
+            let stand = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
+                                                 options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll))
+            far.baseColor = .init(tint: .white, texture: .init(stand))
             far.custom.value = [atlasScale, level.reach / 100, Self.noLocalPage, Self.noLocalPage]
             distantModels[level] = ModelComponent(mesh: quadMesh, materials: [far])
         }
@@ -878,7 +891,7 @@ private final class KareliaController: ObservableObject {
         var local = displayedLocalPage != nil
         do { try updateCloseFirs(eye: position) } catch {
             local = false
-            closeFirs.isEnabled = false
+            closeTrees.forEach { $0.isEnabled = false }
             status = "Ошибка подготовки ближних деревьев"
         }
         let parameters = SIMD4(position.x, position.y, position.z, local ? atlasScale : -atlasScale)
@@ -892,10 +905,10 @@ private final class KareliaController: ObservableObject {
     private func updateCloseFirs(eye: SIMD3<Float>) throws {
         let grid = eye / 0.16
         let cell = SIMD3(Int(floor(grid.x)), Int(floor(grid.y)), Int(floor(grid.z)))
-        guard cell != closeFirCell, let model = closeFirs.model else { return }
+        guard cell != closeFirCell, closeTrees.count == 3 else { return }
         let center = (SIMD3<Float>(cell) + 0.5) * 0.16
         let bucket = KareliaTreeBatch.firBucket(center)
-        var transforms = [simd_float4x4]()
+        var groups = Array(repeating: [simd_float4x4](), count: closeTrees.count)
         // 64 m covers the 50 m draw radius plus the half-diagonal of a 16 m cell.
         for x in (bucket.x - 1)...(bucket.x + 1) {
             for z in (bucket.y - 1)...(bucket.y + 1) {
@@ -903,18 +916,24 @@ private final class KareliaController: ObservableObject {
                 for matrix in group {
                     let p = matrix.columns.3
                     if simd_distance_squared(center, [p.x, p.y, p.z]) <= 0.64 * 0.64 {
-                        transforms.append(matrix)
+                        let species = KareliaForestPlan.speciesIndex(worldXZ: [p.x, p.z])
+                        var scaled = matrix
+                        scaled.columns.0 *= matureTreeHeight
+                        scaled.columns.1 *= matureTreeHeight
+                        scaled.columns.2 *= matureTreeHeight
+                        groups[species].append(scaled)
                     }
                 }
             }
         }
-        if !transforms.isEmpty {
+        for (plant, transforms) in zip(closeTrees, groups) {
+            plant.isEnabled = !transforms.isEmpty
+            guard !transforms.isEmpty, let model = plant.model else { continue }
             let data = try LowLevelInstanceData(instanceCount: transforms.count)
             data.withMutableTransforms { _ = $0.update(from: transforms) }
-            closeFirs.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
+            plant.components.set(try MeshInstancesComponent(mesh: model.mesh, instances: data,
                 bounds: BoundingBox(min: center - 1, max: center + 1)))
         }
-        closeFirs.isEnabled = !transforms.isEmpty
         closeFirCell = cell
     }
 
@@ -1109,7 +1128,7 @@ private final class KareliaController: ObservableObject {
         guard !batch.trees.isEmpty else {
             firBuckets.removeAll()
             closeFirCell = nil
-            closeFirs.isEnabled = false
+            closeTrees.forEach { $0.isEnabled = false }
             renderedTrees = []
             trees.isEnabled = false
             didDisplayForest(plan)
