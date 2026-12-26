@@ -463,3 +463,27 @@ python3 Tools/karelia/bake_stands.py
 The packer uses Pillow, NumPy and Apple's usdcat. It normalizes each mesh to
 unit height at its planting pivot, then the renderer applies the stand's
 existing height and width variation.
+
+### Experimental distant stand records
+
+Launch KareliaMac or KareliaIOS with the argument `-KareliaGridForest`
+to use GridContract for the middle and horizon tiles. Omit the argument
+to use the default instanced transforms. Both modes use the same CPU site
+selection, elevation sampling, atlases, tile demand and distance fades.
+
+Each occupied site uses two adjacent RGBA8 linear texels in a 128-pixel-wide
+texture. StandPosition stores unsigned tile-local X/Z in 1/64 m units, low
+byte first. StandShape stores elevation in 1/32 m units biased by 512 m,
+then width and height in 1/128 units. Height zero marks row padding.
+Each quad encodes its record column and row in the integer parts of UV0
+and its corner in the fractional parts. The geometry modifier reconstructs
+the root relative to the tile entity, scale and view-facing quad. Meshes
+are shared in eight-row buckets. The shader rejects excess rows before
+reading the texture.
+
+When changing the channel order regenerate Sources/Shared/StandRecords.h
+with `MetalHeader.render([StandPosition.metalRecord, StandShape.metalRecord])`.
+For a visual comparison, start each mode at the same map location, select
+«К деревьям» and zoom out five times. Wait for the full tile set before
+comparing coverage. Record bytes exclude reusable geometry, texture
+allocation overhead and transient CPU data.

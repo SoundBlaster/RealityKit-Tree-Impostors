@@ -31,6 +31,8 @@
 		54706C3DBCC036CC3EE87158 /* LandscapeGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C5C45980F18DA219E797DE1 /* LandscapeGeometry.swift */; };
 		5C40CB87887BDCF104E42343 /* KareliaDemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52F41798450CDEF152576E1F /* KareliaDemo.swift */; };
 		5E873964ADB591296671601B /* Karelia in Resources */ = {isa = PBXBuildFile; fileRef = C8C91489180529D3E0C5AD15 /* Karelia */; };
+		5F4361C6D97329ECAD8A80AA /* GridContracts in Frameworks */ = {isa = PBXBuildFile; productRef = 01684EF1649629B42022BCFE /* GridContracts */; };
+		68C13D649BD143F81808854C /* GridRealityKit in Frameworks */ = {isa = PBXBuildFile; productRef = 920BFFFE6EFE196A3D6A5E32 /* GridRealityKit */; };
 		6F8CF79A6081E54F80966C42 /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
 		6FDD41EE6949632AF9FA061A /* metadata.png in Resources */ = {isa = PBXBuildFile; fileRef = 6946BAED32DB388BE3AAB516 /* metadata.png */; };
 		754D2A368B30D35D2D1DFF54 /* manifest.json in Resources */ = {isa = PBXBuildFile; fileRef = 99248021FF95C1F72EE6B241 /* manifest.json */; };
@@ -40,9 +42,11 @@
 		88380B2C3CEDF871D596F569 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
 		887B08872A90101BF554A1B3 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
 		9E23D85170C8322A2FC39F9C /* atlas.png in Resources */ = {isa = PBXBuildFile; fileRef = 4E46B7ECD56483B34741C10E /* atlas.png */; };
+		9EE6548A93459079FC8AB0B9 /* GridRealityKit in Frameworks */ = {isa = PBXBuildFile; productRef = E32A6985A7EEAAC05D0AA9C5 /* GridRealityKit */; };
 		A547D3244D8CC979C6AAC338 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
 		AAAE4F3CD82714456E23B998 /* KareliaRoadMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = 941D978AB284B8AF8FD297FC /* KareliaRoadMap.swift */; };
 		AB468B7228683F6573D3B6E4 /* Impostor.metal in Sources */ = {isa = PBXBuildFile; fileRef = C88CAE1EC5B8A50E02ED554B /* Impostor.metal */; };
+		BB29275C1B194430D889BF84 /* GridContracts in Frameworks */ = {isa = PBXBuildFile; productRef = 0C6CAF8ECFD0CF784A886259 /* GridContracts */; };
 		BC4FE7913C540A33121EBBB8 /* GPUImpostor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05CEE882EDB753EE5E0A38D3 /* GPUImpostor.swift */; };
 		C1DBB580F3F6070E9DDC1585 /* KareliaFlightCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0B01F398B6B5B3FB6B287A /* KareliaFlightCamera.swift */; };
 		C3082086EC2740B539FB6BF3 /* KareliaTree in Resources */ = {isa = PBXBuildFile; fileRef = 0005C9A6F97A499E8DFB6828 /* KareliaTree */; };
@@ -93,6 +97,27 @@
 		F6A7D80810C9013747F759F4 /* terrain_kit.bin */ = {isa = PBXFileReference; lastKnownFileType = archive.macbinary; path = terrain_kit.bin; sourceTree = "<group>"; };
 		FF5F936C0A41CEFE573ED9B7 /* ImpostorLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImpostorLab.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		22E0162BD28BAED8ECAC3308 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9EE6548A93459079FC8AB0B9 /* GridRealityKit in Frameworks */,
+				BB29275C1B194430D889BF84 /* GridContracts in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A96FED6D03CC068D1DCC7D51 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				68C13D649BD143F81808854C /* GridRealityKit in Frameworks */,
+				5F4361C6D97329ECAD8A80AA /* GridContracts in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		2EBAAD7FA202B35EC251693B /* Resources */ = {
@@ -209,6 +234,7 @@
 			buildPhases = (
 				23675148AB5D10D6AB55A15A /* Sources */,
 				C15833921A9F84CC61ED9345 /* Resources */,
+				22E0162BD28BAED8ECAC3308 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -216,6 +242,8 @@
 			);
 			name = KareliaMac;
 			packageProductDependencies = (
+				E32A6985A7EEAAC05D0AA9C5 /* GridRealityKit */,
+				0C6CAF8ECFD0CF784A886259 /* GridContracts */,
 			);
 			productName = KareliaMac;
 			productReference = DBB5A08FB25723BD7010C379 /* KareliaMac.app */;
@@ -245,6 +273,7 @@
 			buildPhases = (
 				BF7111BC08B90D4E5F092524 /* Sources */,
 				7F0BDC9ABF5C7D3D4AF32CFD /* Resources */,
+				A96FED6D03CC068D1DCC7D51 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -252,6 +281,8 @@
 			);
 			name = KareliaIOS;
 			packageProductDependencies = (
+				920BFFFE6EFE196A3D6A5E32 /* GridRealityKit */,
+				01684EF1649629B42022BCFE /* GridContracts */,
 			);
 			productName = KareliaIOS;
 			productReference = 3E3A8CE3879100FFE941C288 /* KareliaIOS.app */;
@@ -277,6 +308,9 @@
 			);
 			mainGroup = C5616BB4A99147CFDD39F197;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				DC29BE8EF49D901EBAADCD34 /* XCRemoteSwiftPackageReference "GridContract" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 354EC8730182E70492AE2623 /* Products */;
 			projectDirPath = "";
@@ -712,6 +746,40 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		DC29BE8EF49D901EBAADCD34 /* XCRemoteSwiftPackageReference "GridContract" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/SoundBlaster/GridContract.git";
+			requirement = {
+				kind = revision;
+				revision = c45cd17770180c78bd59e497733546800f171453;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		01684EF1649629B42022BCFE /* GridContracts */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DC29BE8EF49D901EBAADCD34 /* XCRemoteSwiftPackageReference "GridContract" */;
+			productName = GridContracts;
+		};
+		0C6CAF8ECFD0CF784A886259 /* GridContracts */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DC29BE8EF49D901EBAADCD34 /* XCRemoteSwiftPackageReference "GridContract" */;
+			productName = GridContracts;
+		};
+		920BFFFE6EFE196A3D6A5E32 /* GridRealityKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DC29BE8EF49D901EBAADCD34 /* XCRemoteSwiftPackageReference "GridContract" */;
+			productName = GridRealityKit;
+		};
+		E32A6985A7EEAAC05D0AA9C5 /* GridRealityKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = DC29BE8EF49D901EBAADCD34 /* XCRemoteSwiftPackageReference "GridContract" */;
+			productName = GridRealityKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = D2559FE8E4E583F4CD3855F2 /* Project object */;
 }

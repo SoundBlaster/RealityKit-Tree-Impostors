@@ -275,6 +275,14 @@ private extension KareliaForestPlan {
         precondition(Set(species) == [0, 1, 2] && pineCount > spruceCount && spruceCount > species.count / 4)
         let middle = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover)
         let horizon = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover)
+        for tree in middle + horizon {
+            let record = ForestGridRecord(tree: tree, origin: [-960, -960], elevation: -12.5)
+            let local = SIMD2(Float(record.x), Float(record.z)) / 64
+            precondition(simd_distance(local - 960, tree.position) < 0.012)
+            precondition(Float(record.elevation) / 32 - 512 == -12.5)
+            precondition(abs(Float(record.width) / 128 - tree.widthScale) < 0.004)
+            precondition(abs(Float(record.height) / 128 - tree.heightScale) < 0.004)
+        }
         let allSites = Set((middle + horizon).map(\.position))
         precondition(horizon.count == 1600 && middle.count == 11200, "Unexpected density on a fully forested tile")
         precondition(allSites.count == middle.count + horizon.count, "Distant batches duplicate stems")

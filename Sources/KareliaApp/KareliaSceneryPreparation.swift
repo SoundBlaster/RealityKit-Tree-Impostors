@@ -29,6 +29,7 @@ enum KareliaSceneryWork {
 enum KareliaSceneryBatch {
     case details(KareliaDetailBatch)
     case tiles([KareliaForestTile: [simd_float4x4]])
+    case grid([KareliaForestTile: [SIMD4<UInt8>]])
     case shadow(CGImage)
 }
 
@@ -202,4 +203,18 @@ func makeKareliaFirMesh(height: Float) throws -> MeshResource {
     descriptor.textureCoordinates = .init(uv)
     descriptor.primitives = .triangles(indices)
     return try MeshResource.generate(from: [descriptor])
+}
+
+struct ForestGridRecord {
+    let x, z, elevation: UInt16
+    let width, height: UInt8
+
+    init(tree: KareliaForestPlan.Tree, origin: SIMD2<Float>, elevation meters: Float) {
+        let local = (tree.position - origin) * 64
+        x = UInt16(clamping: Int(local.x.rounded()))
+        z = UInt16(clamping: Int(local.y.rounded()))
+        elevation = UInt16(clamping: Int(((meters + 512) * 32).rounded()))
+        width = UInt8(clamping: Int((tree.widthScale * 128).rounded()))
+        height = UInt8(clamping: Int((tree.heightScale * 128).rounded()))
+    }
 }

@@ -3,6 +3,40 @@ import Combine
 import RealityKit
 import simd
 import Metal
+import GridContracts
+import GridRealityKit
+
+@GPURecord(.rgba8Unorm, "xLow", "xHigh", "zLow", "zHigh")
+struct StandPosition {
+    let xLow, xHigh, zLow, zHigh: UInt8
+}
+
+@GPURecord(.rgba8Unorm, "low", "high", "width", "height")
+struct StandShape {
+    let low, high, width, height: UInt8
+}
+
+private enum StandGrid {
+    static let columns = 64
+
+    static func pixels(_ tile: KareliaForestTile, trees: [KareliaForestPlan.Tree],
+                       field: KareliaHeightField) throws -> [SIMD4<UInt8>] {
+        let origin = SIMD2(Float(tile.x), Float(tile.z)) * Float(KareliaForestTile.side)
+        let rows = (trees.count + columns - 1) / columns
+        var pixels = [SIMD4<UInt8>](repeating: .zero, count: rows * columns * 2)
+        for (index, tree) in trees.enumerated() {
+            if index.isMultiple(of: 256) { try Task.checkCancellation() }
+            let elevation = field.elevation(east: tree.position.x, south: tree.position.y)
+            let r = ForestGridRecord(tree: tree, origin: origin, elevation: elevation)
+            pixels[2 * index] = StandPosition(xLow: UInt8(truncatingIfNeeded: r.x), xHigh: UInt8(r.x >> 8),
+                                             zLow: UInt8(truncatingIfNeeded: r.z), zHigh: UInt8(r.z >> 8)).gpuTexel
+            pixels[2 * index + 1] = StandShape(low: UInt8(truncatingIfNeeded: r.elevation),
+                                              high: UInt8(r.elevation >> 8), width: r.width, height: r.height).gpuTexel
+        }
+        return pixels
+    }
+}
+
 
 #if os(macOS)
 import AppKit
@@ -83,6 +117,8 @@ private final class KareliaController: ObservableObject {
     private var firBuckets = [SIMD2<Int>: [simd_float4x4]]()
     private var closeFirCell: SIMD3<Int>?
     var treeMaterial: CustomMaterial?
+    private let gridForest = ProcessInfo.processInfo.arguments.contains("-KareliaGridForest")
+    private var gridMeshes = [Int: MeshResource]()
     private var distantModels = [KareliaForestTile.Level: ModelComponent]()
     // In scene units, safely outside the 100 km map. A distant tile with this
     // uniform keeps its crowns visible while its detailed neighbours stream in.
@@ -435,7 +471,7 @@ private final class KareliaController: ObservableObject {
         quad.primitives = .triangles([0, 1, 2, 0, 2, 3])
         let quadMesh = try MeshResource.generate(from: [quad])
         for level in KareliaForestTile.Level.allCases {
-            var far = try firMaterial("kareliaDistantFirGeometry", "kareliaDistantFirSurface")
+            var far = try firMaterial(gridForest ? "kareliaGridFirGeometry" : "kareliaDistantFirGeometry", "kareliaDistantFirSurface")
             let name = level == .middle ? "taiga-stand-middle" : "taiga-stand-horizon"
             let stand = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
                                                  options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll))
@@ -1020,11 +1056,21 @@ private final class KareliaController: ObservableObject {
             work = .shadow(window, plan.forest)
         } else { return }
         let density = canopyDensity, previousTrees = renderedTrees, stamp = shadowStamp, meters = atlasScale * 100
+        let useGrid = gridForest
         let task = Task.detached(priority: .utility) { () throws -> KareliaSceneryBatch in
             switch work {
             case let .details(detail):
                 return .details(KareliaDetailBatch(plan: detail, cover: cover, field: field))
             case let .tiles(tiles):
+                if useGrid {
+                    var records = [KareliaForestTile: [SIMD4<UInt8>]]()
+                    for tile in tiles {
+                        try Task.checkCancellation()
+                        let trees = tile.trees(in: cover, density: density)
+                        records[tile] = try StandGrid.pixels(tile, trees: trees, field: field)
+                    }
+                    return .grid(records)
+                }
                 var data = [KareliaForestTile: [simd_float4x4]]()
                 for tile in tiles {
                     try Task.checkCancellation()
@@ -1043,6 +1089,8 @@ private final class KareliaController: ObservableObject {
             if !task.isCancelled, plan.revision == current.revision, work.isRelevant(to: current, wanted: self.wantedTiles) {
                 do {
                     switch try result.get() {
+                    case let .grid(records):
+                        try await self.applyGrid(records, revision: plan.revision)
                     case let .tiles(data):
                         try self.applyDistantTrees(new: data.filter { self.wantedTiles.contains($0.key) })
                     case let .details(details):
@@ -1066,6 +1114,66 @@ private final class KareliaController: ObservableObject {
             }
             self.sceneryWorker = nil
             self.prepareScenery()
+        }
+    }
+
+    // Reuse the same slot geometry for every tile with this row count.
+    // Spread the vertices across the whole tile so CPU culling includes displaced crowns.
+    private func gridMesh(rows requiredRows: Int) throws -> MeshResource {
+        // Bound the cache to 22 sizes even when every tile has a different density.
+        let rows = (requiredRows + 7) / 8 * 8
+        if let mesh = gridMeshes[rows] { return mesh }
+        var positions = [SIMD3<Float>]()
+        var uv = [SIMD2<Float>]()
+        var indices = [UInt32]()
+        let span = Float(KareliaForestTile.side) / 100 + 2
+        for row in 0..<rows {
+            for column in 0..<StandGrid.columns {
+                let start = UInt32(positions.count)
+                let x = Float(column) * span / Float(StandGrid.columns - 1) - 1
+                let z = Float(row) * span / Float(max(1, rows - 1)) - 1
+                for corner: SIMD2<Float> in [[0,0], [1,0], [1,1], [0,1]] {
+                    positions.append([x + corner.x * 0.01, corner.y * 15 - 5, z])
+                    uv.append([Float(column) + corner.x * 0.25, Float(row) + corner.y * 0.25])
+                }
+                indices += [start, start+1, start+2, start, start+2, start+3]
+            }
+        }
+        var descriptor = MeshDescriptor(name: "Forest grid")
+        descriptor.positions = .init(positions)
+        descriptor.textureCoordinates = .init(uv)
+        descriptor.primitives = .triangles(indices)
+        let mesh = try MeshResource.generate(from: [descriptor])
+        gridMeshes[rows] = mesh
+        return mesh
+    }
+
+    private func applyGrid(_ records: [KareliaForestTile: [SIMD4<UInt8>]], revision: Int) async throws {
+        for (tile, pixels) in records where wantedTiles.contains(tile) {
+            guard revision == sceneryRevision else { return }
+            let width = StandGrid.columns * 2
+            let rows = pixels.count / width
+            var replacement: ModelEntity?
+            if rows > 0 {
+                let texture = try await AtlasTexture.texture(pixels, width: width, height: rows,
+                                                             format: StandPosition.gpuFormat)
+                guard revision == sceneryRevision else { return }
+                guard wantedTiles.contains(tile), var model = distantModel(for: tile),
+                      var material = model.materials.first as? CustomMaterial else { continue }
+                material.custom.texture = .init(texture)
+                model.materials = [material]
+                model.mesh = try gridMesh(rows: rows)
+                let entity = ModelEntity()
+                entity.model = model
+                entity.position = SIMD3(Float(tile.x), 0, Float(tile.z)) * (Float(KareliaForestTile.side) / 100)
+                replacement = entity
+            }
+            distantEntities.removeValue(forKey: tile)?.removeFromParent()
+            if let replacement {
+                distantRoot.addChild(replacement)
+                distantEntities[tile] = replacement
+            }
+            residentTiles.insert(tile)
         }
     }
 
@@ -1119,7 +1227,14 @@ private final class KareliaController: ObservableObject {
         displayedLocalPage = plan.localLOD ? plan : nil
         guard previous != displayedLocalPage else { return }
         for (tile, entity) in distantEntities where overlaps(tile, page: previous) || overlaps(tile, page: displayedLocalPage) {
-            entity.model = distantModel(for: tile)
+            if gridForest, var model = entity.model, var material = model.materials.first as? CustomMaterial,
+               let updated = distantModel(for: tile)?.materials.first as? CustomMaterial {
+                material.custom.value = updated.custom.value
+                model.materials = [material]
+                entity.model = model
+            } else {
+                entity.model = distantModel(for: tile)
+            }
         }
     }
 

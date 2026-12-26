@@ -360,16 +360,14 @@ void kareliaMeshFirSurface(realitykit::surface_parameters params) {
     params.surface().set_opacity(1);
 }
 
-// One quad, one atlas sample. Instance transforms have translation and axis
-// scale only. Recover the eye vector from the geometry modifier's model-to-view matrix.
-[[visible]]
-void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
+inline void distantStand(realitykit::geometry_parameters params, float3 localRoot,
+                         float3 scale, float2 uv) {
     using namespace impostor;
     float4x4 mv = params.uniforms().model_to_view();
     float3x3 rotation(normalize(mv[0].xyz), normalize(mv[1].xyz), normalize(mv[2].xyz));
-    float3 towardEye = transpose(rotation) * (-mv[3].xyz);
+    float3 towardEye = transpose(rotation) * (-mv[3].xyz) - localRoot;
     float4x4 mw = params.uniforms().model_to_world();
-    float3 base = mw[3].xyz;
+    float3 base = mw[3].xyz + localRoot;
     float4 lod = params.uniforms().custom_parameter(); // atlas scale, reach, resident near-page centre XZ
     float d = length(towardEye), noise = stemNoise(base.xz);
     // The near page spans 680 m either side of its snapped centre. Retain
@@ -381,10 +379,8 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
         params.geometry().set_world_position_offset(base - params.geometry().world_position());
         return;
     }
-    float3 scale = float3(length(mw[0].xyz), length(mw[1].xyz), length(mw[2].xyz));
     float3 dir = normalize(kareliaFirFacingVector(towardEye / scale));
     int2 tile = int2(floor(taigaAtlas(dir) * float(grid)));
-    float2 uv = params.geometry().uv0();
     // The group atlas is centered 0.42 source-frame heights above its root.
     float span = lod.y > 22.0 ? 3.9 : 2.3;
     float2 offset = (uv - 0.5) * span;
@@ -691,3 +687,34 @@ void treeImpostorFocusedDepthSurface(realitykit::surface_parameters params) { sh
 
 [[visible]]
 void treeImpostorFocusedDepthFastSurface(realitykit::surface_parameters params) { shadeTree(params, 1, 2); }
+
+[[visible]]
+void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
+    float4x4 mw = params.uniforms().model_to_world();
+    float3 scale = float3(length(mw[0].xyz), length(mw[1].xyz), length(mw[2].xyz));
+    distantStand(params, float3(0), scale, params.geometry().uv0());
+}
+
+#include "StandRecords.h"
+
+[[visible]]
+void kareliaGridFirGeometry(realitykit::geometry_parameters params) {
+    float2 slot = params.geometry().uv0();
+    uint2 index = uint2(slot) * uint2(2, 1);
+    auto records = params.textures().custom();
+    if (index.y >= records.get_height()) {
+        params.geometry().set_model_position_offset(-params.geometry().model_position());
+        return;
+    }
+    auto shape = grid::decodeStandShape(float4(records.read(index + uint2(1, 0))));
+    if (shape.height == 0) {
+        params.geometry().set_model_position_offset(-params.geometry().model_position());
+        return;
+    }
+    auto point = grid::decodeStandPosition(float4(records.read(index)));
+    float3 root = float3(float(point.xLow + 256 * point.xHigh) / 64.0,
+                         float(shape.low + 256 * shape.high) / 32.0 - 512.0,
+                         float(point.zLow + 256 * point.zHigh) / 64.0);
+    float3 scale = float3(shape.width, shape.height, shape.width) / 128.0;
+    distantStand(params, root / 100.0, scale, fract(slot) * 4.0);
+}

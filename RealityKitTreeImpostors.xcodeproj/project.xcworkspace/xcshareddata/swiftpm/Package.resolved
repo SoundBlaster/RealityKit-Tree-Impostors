@@ -1,0 +1,23 @@
+{
+  "originHash" : "66d5ea2fcbe40a6225740af60357f8acf846f24a8d7f65d2bc554d2145502b26",
+  "pins" : [
+    {
+      "identity" : "gridcontract",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SoundBlaster/GridContract.git",
+      "state" : {
+        "revision" : "c45cd17770180c78bd59e497733546800f171453"
+      }
+    },
+    {
+      "identity" : "swift-syntax",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swiftlang/swift-syntax",
+      "state" : {
+        "revision" : "f99ae8aa18f0cf0d53481901f88a0991dc3bd4a2",
+        "version" : "601.0.1"
+      }
+    }
+  ],
+  "version" : 3
+}
