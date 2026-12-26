@@ -41,6 +41,12 @@ def bake(resources):
                     group.alpha_composite(crown, (left, top))
                 alpha = np.asarray(group.getchannel("A"))
                 assert alpha.max() > 61 and max(alpha[[0, -1], :].max(), alpha[:, [0, -1]].max()) <= 61
+                if frame["direction"][2] == 0:
+                    # Match distantStand in Metal, with a four-pixel filter margin.
+                    extent = (.92, .36) if level == "horizon" else (.84, .50)
+                    ys, xs = np.where(alpha > 5)
+                    for coordinates, fraction in zip((xs, ys), extent):
+                        assert max(abs(coordinates + .5 - tile / 2)) <= tile * fraction / 2 - 4
                 atlas.paste(group, (variant * source.height + x, y))
         atlas.save(resources / f"taiga-stand-{level}.png")
 

@@ -520,7 +520,7 @@ struct KareliaForestPlan: Equatable {
 
 }
 
-/// Each 12 m cell selects a detailed 4 m site. One site per group of eight
+/// Each 12 m cell selects a detailed 4 m site. A nested subset of each group of eight
 /// survives to the horizon. The groups align across signed tile coordinates.
 struct KareliaForestTile: Hashable {
     static let side = 960
@@ -531,7 +531,9 @@ struct KareliaForestTile: Hashable {
     let x: Int, z: Int
     let level: Level
 
-    func trees(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [KareliaForestPlan.Tree] {
+    func trees(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil,
+               horizonSites: Int = 1) -> [KareliaForestPlan.Tree] {
+        precondition([1, 2, 4, 8].contains(horizonSites))
         var result = [KareliaForestPlan.Tree]()
         let columns = Self.side / 48
         let rows = Self.side / 24
@@ -539,9 +541,10 @@ struct KareliaForestTile: Hashable {
             if Task.isCancelled { return [] }
             for bx in (x * columns)..<((x + 1) * columns) {
                 let survivor = Int(scatterRandom(bx, bz, 51) * 8)
-                let children = level == .horizon ? survivor...survivor : 0...7
-                for child in children {
-                    if level == .middle && child == survivor { continue }
+                // Spread the surviving sites across the two rows of the 4x2 block.
+                let ranks = level == .horizon ? 0..<horizonSites : horizonSites..<8
+                for rank in ranks {
+                    let child = survivor ^ [0, 6, 3, 5, 1, 7, 2, 4][rank]
                     let mx = bx * 4 + child % 4, mz = bz * 2 + child / 4
                     let site = Int(scatterRandom(mx, mz, 52) * 9)
                     let ix = mx * 3 + site % 3, iz = mz * 3 + site / 3

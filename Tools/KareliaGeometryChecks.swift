@@ -286,6 +286,13 @@ private extension KareliaForestPlan {
         let allSites = Set((middle + horizon).map(\.position))
         precondition(horizon.count == 1600 && middle.count == 11200, "Unexpected density on a fully forested tile")
         precondition(allSites.count == middle.count + horizon.count, "Distant batches duplicate stems")
+        for count in [2, 4, 8] {
+            let far = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover, horizonSites: count)
+            let mid = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover, horizonSites: count)
+            precondition(far.count == horizon.count * count)
+            precondition(Set(far.map(\.position)).isSuperset(of: horizon.map(\.position)))
+            precondition(Set((mid + far).map(\.position)) == allSites && mid.count + far.count == allSites.count)
+        }
         print("Flight forest: retained underfoot tiles, extended horizon, unique middle and far stems")
     }
 

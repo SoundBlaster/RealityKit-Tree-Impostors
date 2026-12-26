@@ -468,8 +468,17 @@ existing height and width variation.
 
 Launch KareliaMac or KareliaIOS with the argument `-KareliaGridForest`
 to use GridContract for the middle and horizon tiles. Omit the argument
-to use the default instanced transforms. Both modes use the same CPU site
-selection, elevation sampling, atlases, tile demand and distance fades.
+to use the default instanced transforms. Both modes share elevation sampling,
+atlases, tile demand and distance fades.
+
+With GridContract, `-KareliaHorizonSites 2` (default) assigns two of eight
+candidate locations in each 4 × 2 block to the horizon atlas (27 trees,
+up to 7.2 km). The remaining locations use the middle atlas (6 trees,
+up to 2.2 km). Values 1, 2, 4 and 8 select nested subsets before cover
+filtering. Use 1 to match the default renderer's site selection. This
+controls candidate density, not the number of visible trees. Grid quads
+crop transparent margins on horizontal views. Run the stand baker to
+validate the crop against regenerated atlases.
 
 Each occupied site uses two adjacent RGBA8 linear texels in a 128-pixel-wide
 texture. StandPosition stores unsigned tile-local X/Z in 1/64 m units, low

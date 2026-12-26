@@ -118,6 +118,10 @@ private final class KareliaController: ObservableObject {
     private var closeFirCell: SIMD3<Int>?
     var treeMaterial: CustomMaterial?
     private let gridForest = ProcessInfo.processInfo.arguments.contains("-KareliaGridForest")
+    private let horizonSites: Int = {
+        let count = UserDefaults.standard.integer(forKey: "KareliaHorizonSites")
+        return [1, 2, 4, 8].contains(count) ? count : 2
+    }()
     private var gridMeshes = [Int: MeshResource]()
     private var distantModels = [KareliaForestTile.Level: ModelComponent]()
     // In scene units, safely outside the 100 km map. A distant tile with this
@@ -1057,6 +1061,7 @@ private final class KareliaController: ObservableObject {
         } else { return }
         let density = canopyDensity, previousTrees = renderedTrees, stamp = shadowStamp, meters = atlasScale * 100
         let useGrid = gridForest
+        let sites = horizonSites
         let task = Task.detached(priority: .utility) { () throws -> KareliaSceneryBatch in
             switch work {
             case let .details(detail):
@@ -1066,7 +1071,7 @@ private final class KareliaController: ObservableObject {
                     var records = [KareliaForestTile: [SIMD4<UInt8>]]()
                     for tile in tiles {
                         try Task.checkCancellation()
-                        let trees = tile.trees(in: cover, density: density)
+                        let trees = tile.trees(in: cover, density: density, horizonSites: sites)
                         records[tile] = try StandGrid.pixels(tile, trees: trees, field: field)
                     }
                     return .grid(records)
