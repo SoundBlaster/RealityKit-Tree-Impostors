@@ -286,9 +286,28 @@ private extension KareliaForestPlan {
         let allSites = Set((middle + horizon).map(\.position))
         precondition(horizon.count == 1600 && middle.count == 11200, "Unexpected density on a fully forested tile")
         precondition(allSites.count == middle.count + horizon.count, "Distant batches duplicate stems")
+        // A sparse edge across zero must keep both sides. Equal tops keep the first site.
+        let edge: [KareliaForestPlan.Tree] = [
+            .init(position: [-1, 0], heightScale: 1, widthScale: 1),
+            .init(position: [0, 0], heightScale: 1, widthScale: 1),
+            .init(position: [12, 0], heightScale: 1, widthScale: 1),
+            .init(position: [24, 0], heightScale: 1, widthScale: 1)
+        ]
+        precondition(KareliaForestTile.canopyRoles(edge) == [1, 2, 0, 1])
+        precondition(KareliaForestTile.canopyRoles([]).isEmpty)
         for count in [2, 4, 8] {
             let far = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover, horizonSites: count)
             let mid = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover, horizonSites: count)
+            let roles = KareliaForestTile.canopyRoles(far)
+            let tops = far.indices.filter { roles[$0] > 0 }
+            func cell(_ i: Int) -> SIMD2<Float> { floor(far[i].position / 24) }
+            let groups = Dictionary(grouping: far.indices, by: cell)
+            precondition(Set(tops.map(cell)) == Set(groups.keys) && tops.count == groups.count)
+            for i in tops {
+                let members = groups[cell(i)]!
+                precondition(far[i].heightScale == members.map { far[$0].heightScale }.max())
+                precondition(roles[i] == (members.count == 1 ? 1 : 2))
+            }
             precondition(far.count == horizon.count * count)
             precondition(Set(far.map(\.position)).isSuperset(of: horizon.map(\.position)))
             precondition(Set((mid + far).map(\.position)) == allSites && mid.count + far.count == allSites.count)

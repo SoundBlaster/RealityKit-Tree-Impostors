@@ -480,6 +480,16 @@ controls candidate density, not the number of visible trees. Grid quads
 crop transparent margins on horizontal views. Run the stand baker to
 validate the crop against regenerated atlases.
 
+Add `-KareliaCanopyLOD` to `-KareliaGridForest` to test a directional
+canopy impostor. The flag alone has no effect. Each 24 m cell picks the
+horizon stand with the largest height scale. The two low width bits encode
+fade (0), isolated (1) or group representative (2) for horizon records only.
+Middle stands and nonrepresentatives fade over 680–1400 m with world-stable
+jitter. Dense representatives widen by up to 22% and use the existing
+27-tree atlas. This experiment reduces raster work but still submits the
+grid vertices. It does not build an occlusion buffer. Check sparse areas
+where middle sites can outnumber eligible horizon sites.
+
 Each occupied site uses two adjacent RGBA8 linear texels in a 128-pixel-wide
 texture. StandPosition stores unsigned tile-local X/Z in 1/64 m units, low
 byte first. StandShape stores elevation in 1/32 m units biased by 512 m,

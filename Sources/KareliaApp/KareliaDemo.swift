@@ -20,7 +20,8 @@ private enum StandGrid {
     static let columns = 64
 
     static func pixels(_ tile: KareliaForestTile, trees: [KareliaForestPlan.Tree],
-                       field: KareliaHeightField) throws -> [SIMD4<UInt8>] {
+                       field: KareliaHeightField, canopy: Bool) throws -> [SIMD4<UInt8>] {
+        let roles = canopy && tile.level == .horizon ? KareliaForestTile.canopyRoles(trees) : nil
         let origin = SIMD2(Float(tile.x), Float(tile.z)) * Float(KareliaForestTile.side)
         let rows = (trees.count + columns - 1) / columns
         var pixels = [SIMD4<UInt8>](repeating: .zero, count: rows * columns * 2)
@@ -31,7 +32,7 @@ private enum StandGrid {
             pixels[2 * index] = StandPosition(xLow: UInt8(truncatingIfNeeded: r.x), xHigh: UInt8(r.x >> 8),
                                              zLow: UInt8(truncatingIfNeeded: r.z), zHigh: UInt8(r.z >> 8)).gpuTexel
             pixels[2 * index + 1] = StandShape(low: UInt8(truncatingIfNeeded: r.elevation),
-                                              high: UInt8(r.elevation >> 8), width: r.width, height: r.height).gpuTexel
+                                              high: UInt8(r.elevation >> 8), width: roles.map { (r.width & 0xfc) | $0[index] } ?? r.width, height: r.height).gpuTexel
         }
         return pixels
     }
@@ -118,6 +119,7 @@ private final class KareliaController: ObservableObject {
     private var closeFirCell: SIMD3<Int>?
     var treeMaterial: CustomMaterial?
     private let gridForest = ProcessInfo.processInfo.arguments.contains("-KareliaGridForest")
+    private let canopyLOD = ProcessInfo.processInfo.arguments.contains("-KareliaCanopyLOD")
     private let horizonSites: Int = {
         let count = UserDefaults.standard.integer(forKey: "KareliaHorizonSites")
         return [1, 2, 4, 8].contains(count) ? count : 2
@@ -475,7 +477,8 @@ private final class KareliaController: ObservableObject {
         quad.primitives = .triangles([0, 1, 2, 0, 2, 3])
         let quadMesh = try MeshResource.generate(from: [quad])
         for level in KareliaForestTile.Level.allCases {
-            var far = try firMaterial(gridForest ? "kareliaGridFirGeometry" : "kareliaDistantFirGeometry", "kareliaDistantFirSurface")
+            let geometry = canopyLOD ? "kareliaCanopyGeometry" : "kareliaGridFirGeometry"
+            var far = try firMaterial(gridForest ? geometry : "kareliaDistantFirGeometry", "kareliaDistantFirSurface")
             let name = level == .middle ? "taiga-stand-middle" : "taiga-stand-horizon"
             let stand = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
                                                  options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll))
@@ -1062,6 +1065,7 @@ private final class KareliaController: ObservableObject {
         let density = canopyDensity, previousTrees = renderedTrees, stamp = shadowStamp, meters = atlasScale * 100
         let useGrid = gridForest
         let sites = horizonSites
+        let canopy = canopyLOD
         let task = Task.detached(priority: .utility) { () throws -> KareliaSceneryBatch in
             switch work {
             case let .details(detail):
@@ -1072,7 +1076,7 @@ private final class KareliaController: ObservableObject {
                     for tile in tiles {
                         try Task.checkCancellation()
                         let trees = tile.trees(in: cover, density: density, horizonSites: sites)
-                        records[tile] = try StandGrid.pixels(tile, trees: trees, field: field)
+                        records[tile] = try StandGrid.pixels(tile, trees: trees, field: field, canopy: canopy)
                     }
                     return .grid(records)
                 }

@@ -361,7 +361,7 @@ void kareliaMeshFirSurface(realitykit::surface_parameters params) {
 }
 
 inline void distantStand(realitykit::geometry_parameters params, float3 localRoot,
-                         float3 scale, float2 uv, bool crop) {
+                         float3 scale, float2 uv, bool crop, int canopyRole = -1) {
     using namespace impostor;
     float4x4 mv = params.uniforms().model_to_view();
     float3x3 rotation(normalize(mv[0].xyz), normalize(mv[1].xyz), normalize(mv[2].xyz));
@@ -375,6 +375,12 @@ inline void distantStand(realitykit::geometry_parameters params, float3 localRoo
     bool hasNearPage = all(abs(base.xz - lod.zw) <= float2(6.80));
     float nearCoverage = hasNearPage ? nearFirCoverage(towardEye, noise) : 0.0;
     float farCoverage = 1.0 - smoothstep(lod.y * (0.75 + 0.15 * noise), lod.y, d);
+    if (canopyRole >= 0) {
+        // Stagger the handoff per world site. Preserve the top of each occupied cell.
+        float t = smoothstep(6.8 + noise * 2.0, 12.0 + noise * 2.0, d);
+        if (lod.y <= 22.0 || canopyRole == 0) farCoverage *= 1.0 - t;
+        else if (canopyRole == 2) scale.xz *= 1.0 + 0.22 * t;
+    }
     if (nearCoverage >= 1.0 || farCoverage <= 0.0) {
         params.geometry().set_world_position_offset(base - params.geometry().world_position());
         return;
@@ -703,8 +709,7 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
 
 #include "StandRecords.h"
 
-[[visible]]
-void kareliaGridFirGeometry(realitykit::geometry_parameters params) {
+inline void gridStand(realitykit::geometry_parameters params, bool canopy) {
     float2 slot = params.geometry().uv0();
     uint2 index = uint2(slot) * uint2(2, 1);
     auto records = params.textures().custom();
@@ -722,5 +727,23 @@ void kareliaGridFirGeometry(realitykit::geometry_parameters params) {
                          float(shape.low + 256 * shape.high) / 32.0 - 512.0,
                          float(point.zLow + 256 * point.zHigh) / 64.0);
     float3 scale = float3(shape.width, shape.height, shape.width) / 128.0;
-    distantStand(params, root / 100.0, scale, fract(slot) * 4.0, true);
+    int role = -1;
+    if (canopy) {
+        role = 0;
+        if (params.uniforms().custom_parameter().y > 22.0) {
+            role = int(shape.width) & 3;
+            scale.xz = float2(max(1, int(shape.width) & 252) / 128.0);
+        }
+    }
+    distantStand(params, root / 100.0, scale, fract(slot) * 4.0, true, role);
+}
+
+[[visible]]
+void kareliaGridFirGeometry(realitykit::geometry_parameters params) {
+    gridStand(params, false);
+}
+
+[[visible]]
+void kareliaCanopyGeometry(realitykit::geometry_parameters params) {
+    gridStand(params, true);
 }

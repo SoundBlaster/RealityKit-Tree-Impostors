@@ -523,6 +523,28 @@ struct KareliaForestPlan: Equatable {
 /// Each 12 m cell selects a detailed 4 m site. A nested subset of each group of eight
 /// survives to the horizon. The groups align across signed tile coordinates.
 struct KareliaForestTile: Hashable {
+    // Grid canopy roles: 0 fades out, 1 stays isolated, 2 represents a dense cell.
+    // 24 m divides a tile exactly, including west/north of the origin.
+    static func canopyRoles(_ trees: [KareliaForestPlan.Tree]) -> [UInt8] {
+        var roles = [UInt8](repeating: 0, count: trees.count)
+        var tops = [SIMD2<Float>: Int]()
+        for i in trees.indices {
+            let key = floor(trees[i].position / 24)
+            if let previous = tops[key] {
+                if trees[previous].heightScale >= trees[i].heightScale {
+                    roles[previous] = 2
+                    continue
+                }
+                roles[previous] = 0
+                roles[i] = 2
+            } else {
+                roles[i] = 1
+            }
+            tops[key] = i
+        }
+        return roles
+    }
+
     static let side = 960
     enum Level: CaseIterable {
         case middle, horizon
