@@ -346,6 +346,17 @@ private extension KareliaForestPlan {
         let field = try KareliaHeightField(extentMeters: extent, side: 2, heights: [0,0,0,0])
         // This fixture produces understory and middle-ring trees when generation runs.
         precondition(!detail.points(in: cover).isEmpty && !first.trees(in: cover).isEmpty)
+        let page = KareliaForestPlan.aroundEye(extent: extent, eye: [5400, 17, -10000], distance: 1)
+        let batch = KareliaTreeBatch(plan: page, cover: cover, density: nil, field: field)
+        let center = page.localCenter!
+        let rings = batch.transforms.map { matrix in
+            let p = matrix.columns.3
+            return Int(simd_distance(SIMD2(p.x, p.z), center / 100) / 0.32)
+        }
+        precondition(!rings.isEmpty && rings == rings.sorted(), "Draw near rings before distant rings")
+        precondition(batch.transforms.count == batch.trees.count)
+        precondition(Set(batch.transforms.map { SIMD2($0.columns.3.x, $0.columns.3.z) })
+            == Set(batch.trees.map { $0.position / 100 }))
         let cancelled = await Task.detached {
             withUnsafeCurrentTask { $0?.cancel() }
             let batch = KareliaTreeBatch(plan: near, cover: cover, density: nil, field: field)

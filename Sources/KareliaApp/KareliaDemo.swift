@@ -118,8 +118,8 @@ private final class KareliaController: ObservableObject {
     private var firBuckets = [SIMD2<Int>: [simd_float4x4]]()
     private var closeFirCell: SIMD3<Int>?
     var treeMaterial: CustomMaterial?
-    private let gridForest = ProcessInfo.processInfo.arguments.contains("-KareliaGridForest")
-    private let canopyLOD = ProcessInfo.processInfo.arguments.contains("-KareliaCanopyLOD")
+    private let gridForest = !ProcessInfo.processInfo.arguments.contains("-KareliaDisableGridForest")
+    private let canopyLOD = !ProcessInfo.processInfo.arguments.contains("-KareliaDisableCanopyLOD")
     private let horizonSites: Int = {
         let count = UserDefaults.standard.integer(forKey: "KareliaHorizonSites")
         return [1, 2, 4, 8].contains(count) ? count : 2
@@ -449,7 +449,9 @@ private final class KareliaController: ObservableObject {
             fir.faceCulling = .none
             return fir
         }
-        let nearMaterial = try firMaterial("kareliaNearFirGeometry", "kareliaNearFirSurface")
+        var nearMaterial = try firMaterial("kareliaNearFirGeometry", "kareliaNearFirSurface")
+        // The shader discards holes and LOD samples before writing depth.
+        nearMaterial.blending = .opaque
         matureTreeHeight = 2 * tree.centerHeight * 3 / 100
         for species in ["pine", "spruce", "birch"] {
             let prefix = "taiga-" + species
@@ -485,7 +487,7 @@ private final class KareliaController: ObservableObject {
                                                  options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll))
             far.baseColor = .init(tint: .white, texture: .init(stand))
             if gridForest && canopyLOD && level == .horizon &&
-                ProcessInfo.processInfo.arguments.contains("-KareliaCanopyCore") {
+                !ProcessInfo.processInfo.arguments.contains("-KareliaDisableCanopyCore") {
                 var core = try CustomMaterial(surfaceShader: .init(named: "kareliaCoreSurface", in: library),
                                               geometryModifier: .init(named: "kareliaCoreGeometry", in: library),
                                               lightingModel: .unlit)

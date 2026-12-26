@@ -464,24 +464,30 @@ The packer uses Pillow, NumPy and Apple's usdcat. It normalizes each mesh to
 unit height at its planting pivot, then the renderer applies the stand's
 existing height and width variation.
 
-### Experimental distant stand records
+### Shared forest rendering defaults
 
-Launch KareliaMac or KareliaIOS with the argument `-KareliaGridForest`
-to use GridContract for the middle and horizon tiles. Omit the argument
-to use the default instanced transforms. Both modes share elevation sampling,
-atlases, tile demand and distance fades.
+KareliaMac and KareliaIOS enable GridContract, directional canopy LOD and
+the opaque horizon core without launch arguments. For comparisons,
+`-KareliaDisableGridForest` restores instanced distant transforms and skips
+both canopy passes. `-KareliaDisableCanopyLOD` keeps the grid and skips the
+directional canopy and its core. `-KareliaDisableCanopyCore` skips only the core.
+
+Local tree impostors use an opaque material with shader alpha rejection
+and dithered transitions. A background worker orders transforms in 32 m
+rings around the local page center, once per page. This approximates
+front-to-back ordering for any heading without a per-frame sort.
+The original tree list remains in generation order for shadows.
 
 With GridContract, `-KareliaHorizonSites 2` (default) assigns two of eight
 candidate locations in each 4 × 2 block to the horizon atlas (27 trees,
 up to 7.2 km). The remaining locations use the middle atlas (6 trees,
 up to 2.2 km). Values 1, 2, 4 and 8 select nested subsets before cover
-filtering. Use 1 to match the default renderer's site selection. This
+filtering. Use 1 to match the legacy renderer's site selection. This
 controls candidate density, not the number of visible trees. Grid quads
 crop transparent margins on horizontal views. Run the stand baker to
 validate the crop against regenerated atlases.
 
-Add `-KareliaCanopyLOD` to `-KareliaGridForest` to test a directional
-canopy impostor. The flag alone has no effect. Each 24 m cell picks the
+For the directional canopy impostor, each 24 m cell picks the
 horizon stand with the largest height scale. The two low width bits encode
 fade (0), isolated (1) or group representative (2) for horizon records only.
 Middle stands and nonrepresentatives fade over 680–1400 m with world-stable
@@ -490,8 +496,7 @@ jitter. Dense representatives widen by up to 22% and use the existing
 grid vertices. It does not build an occlusion buffer. Check sparse areas
 where middle sites can outnumber eligible horizon sites.
 
-Add `-KareliaCanopyCore` alongside both flags for an experimental opaque
-depth-writing draw on horizon tiles. It shares the grid mesh, record texture,
+The canopy core adds an opaque depth-writing draw on horizon tiles. It shares the grid mesh, record texture,
 tree atlas and orientation with the alpha-tested layer. For each horizontal
 view it draws a coplanar inner rectangle using the same colour without
 discard. The normal layer still supplies edges and holes. Empty records,
