@@ -275,9 +275,43 @@ private extension KareliaForestPlan {
         precondition(Set(species) == [0, 1, 2] && pineCount > spruceCount && spruceCount > species.count / 4)
         let middle = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover)
         let horizon = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover)
+        for tree in middle + horizon {
+            let record = ForestGridRecord(tree: tree, origin: [-960, -960], elevation: -12.5)
+            let local = SIMD2(Float(record.x), Float(record.z)) / 64
+            precondition(simd_distance(local - 960, tree.position) < 0.012)
+            precondition(Float(record.elevation) / 32 - 512 == -12.5)
+            precondition(abs(Float(record.width) / 128 - tree.widthScale) < 0.004)
+            precondition(abs(Float(record.height) / 128 - tree.heightScale) < 0.004)
+        }
         let allSites = Set((middle + horizon).map(\.position))
         precondition(horizon.count == 1600 && middle.count == 11200, "Unexpected density on a fully forested tile")
         precondition(allSites.count == middle.count + horizon.count, "Distant batches duplicate stems")
+        // A sparse edge across zero must keep both sides. Equal tops keep the first site.
+        let edge: [KareliaForestPlan.Tree] = [
+            .init(position: [-1, 0], heightScale: 1, widthScale: 1),
+            .init(position: [0, 0], heightScale: 1, widthScale: 1),
+            .init(position: [12, 0], heightScale: 1, widthScale: 1),
+            .init(position: [24, 0], heightScale: 1, widthScale: 1)
+        ]
+        precondition(KareliaForestTile.canopyRoles(edge) == [1, 2, 0, 1])
+        precondition(KareliaForestTile.canopyRoles([]).isEmpty)
+        for count in [2, 4, 8] {
+            let far = KareliaForestTile(x: -1, z: -1, level: .horizon).trees(in: cover, horizonSites: count)
+            let mid = KareliaForestTile(x: -1, z: -1, level: .middle).trees(in: cover, horizonSites: count)
+            let roles = KareliaForestTile.canopyRoles(far)
+            let tops = far.indices.filter { roles[$0] > 0 }
+            func cell(_ i: Int) -> SIMD2<Float> { floor(far[i].position / 24) }
+            let groups = Dictionary(grouping: far.indices, by: cell)
+            precondition(Set(tops.map(cell)) == Set(groups.keys) && tops.count == groups.count)
+            for i in tops {
+                let members = groups[cell(i)]!
+                precondition(far[i].heightScale == members.map { far[$0].heightScale }.max())
+                precondition(roles[i] == (members.count == 1 ? 1 : 2))
+            }
+            precondition(far.count == horizon.count * count)
+            precondition(Set(far.map(\.position)).isSuperset(of: horizon.map(\.position)))
+            precondition(Set((mid + far).map(\.position)) == allSites && mid.count + far.count == allSites.count)
+        }
         print("Flight forest: retained underfoot tiles, extended horizon, unique middle and far stems")
     }
 
@@ -312,6 +346,17 @@ private extension KareliaForestPlan {
         let field = try KareliaHeightField(extentMeters: extent, side: 2, heights: [0,0,0,0])
         // This fixture produces understory and middle-ring trees when generation runs.
         precondition(!detail.points(in: cover).isEmpty && !first.trees(in: cover).isEmpty)
+        let page = KareliaForestPlan.aroundEye(extent: extent, eye: [5400, 17, -10000], distance: 1)
+        let batch = KareliaTreeBatch(plan: page, cover: cover, density: nil, field: field)
+        let center = page.localCenter!
+        let rings = batch.transforms.map { matrix in
+            let p = matrix.columns.3
+            return Int(simd_distance(SIMD2(p.x, p.z), center / 100) / 0.32)
+        }
+        precondition(!rings.isEmpty && rings == rings.sorted(), "Draw near rings before distant rings")
+        precondition(batch.transforms.count == batch.trees.count)
+        precondition(Set(batch.transforms.map { SIMD2($0.columns.3.x, $0.columns.3.z) })
+            == Set(batch.trees.map { $0.position / 100 }))
         let cancelled = await Task.detached {
             withUnsafeCurrentTask { $0?.cancel() }
             let batch = KareliaTreeBatch(plan: near, cover: cover, density: nil, field: field)

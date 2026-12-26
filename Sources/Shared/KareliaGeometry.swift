@@ -520,9 +520,31 @@ struct KareliaForestPlan: Equatable {
 
 }
 
-/// Each 12 m cell selects a detailed 4 m site. One site per group of eight
+/// Each 12 m cell selects a detailed 4 m site. A nested subset of each group of eight
 /// survives to the horizon. The groups align across signed tile coordinates.
 struct KareliaForestTile: Hashable {
+    // Grid canopy roles: 0 fades out, 1 stays isolated, 2 represents a dense cell.
+    // 24 m divides a tile exactly, including west/north of the origin.
+    static func canopyRoles(_ trees: [KareliaForestPlan.Tree]) -> [UInt8] {
+        var roles = [UInt8](repeating: 0, count: trees.count)
+        var tops = [SIMD2<Float>: Int]()
+        for i in trees.indices {
+            let key = floor(trees[i].position / 24)
+            if let previous = tops[key] {
+                if trees[previous].heightScale >= trees[i].heightScale {
+                    roles[previous] = 2
+                    continue
+                }
+                roles[previous] = 0
+                roles[i] = 2
+            } else {
+                roles[i] = 1
+            }
+            tops[key] = i
+        }
+        return roles
+    }
+
     static let side = 960
     enum Level: CaseIterable {
         case middle, horizon
@@ -531,7 +553,9 @@ struct KareliaForestTile: Hashable {
     let x: Int, z: Int
     let level: Level
 
-    func trees(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil) -> [KareliaForestPlan.Tree] {
+    func trees(in cover: KareliaLandcover, density: KareliaCanopyDensity? = nil,
+               horizonSites: Int = 1) -> [KareliaForestPlan.Tree] {
+        precondition([1, 2, 4, 8].contains(horizonSites))
         var result = [KareliaForestPlan.Tree]()
         let columns = Self.side / 48
         let rows = Self.side / 24
@@ -539,9 +563,10 @@ struct KareliaForestTile: Hashable {
             if Task.isCancelled { return [] }
             for bx in (x * columns)..<((x + 1) * columns) {
                 let survivor = Int(scatterRandom(bx, bz, 51) * 8)
-                let children = level == .horizon ? survivor...survivor : 0...7
-                for child in children {
-                    if level == .middle && child == survivor { continue }
+                // Spread the surviving sites across the two rows of the 4x2 block.
+                let ranks = level == .horizon ? 0..<horizonSites : horizonSites..<8
+                for rank in ranks {
+                    let child = survivor ^ [0, 6, 3, 5, 1, 7, 2, 4][rank]
                     let mx = bx * 4 + child % 4, mz = bz * 2 + child / 4
                     let site = Int(scatterRandom(mx, mz, 52) * 9)
                     let ix = mx * 3 + site % 3, iz = mz * 3 + site / 3

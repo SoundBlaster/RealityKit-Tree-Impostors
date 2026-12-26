@@ -463,3 +463,66 @@ python3 Tools/karelia/bake_stands.py
 The packer uses Pillow, NumPy and Apple's usdcat. It normalizes each mesh to
 unit height at its planting pivot, then the renderer applies the stand's
 existing height and width variation.
+
+### Shared forest rendering defaults
+
+KareliaMac and KareliaIOS enable GridContract, directional canopy LOD and
+the opaque horizon core without launch arguments. For comparisons,
+`-KareliaDisableGridForest` restores instanced distant transforms and skips
+both canopy passes. `-KareliaDisableCanopyLOD` keeps the grid and skips the
+directional canopy and its core. `-KareliaDisableCanopyCore` skips only the core.
+
+Local tree impostors use an opaque material with shader alpha rejection
+and dithered transitions. A background worker orders transforms in 32 m
+rings around the local page center, once per page. This approximates
+front-to-back ordering for any heading without a per-frame sort.
+The original tree list remains in generation order for shadows.
+
+With GridContract, `-KareliaHorizonSites 2` (default) assigns two of eight
+candidate locations in each 4 × 2 block to the horizon atlas (27 trees,
+up to 7.2 km). The remaining locations use the middle atlas (6 trees,
+up to 2.2 km). Values 1, 2, 4 and 8 select nested subsets before cover
+filtering. Use 1 to match the legacy renderer's site selection. This
+controls candidate density, not the number of visible trees. Grid quads
+crop transparent margins on horizontal views. Run the stand baker to
+validate the crop against regenerated atlases.
+
+For the directional canopy impostor, each 24 m cell picks the
+horizon stand with the largest height scale. The two low width bits encode
+fade (0), isolated (1) or group representative (2) for horizon records only.
+Middle stands and nonrepresentatives fade over 680–1400 m with world-stable
+jitter. Dense representatives widen by up to 22% and use the existing
+27-tree atlas. This experiment reduces raster work but still submits the
+grid vertices. It does not build an occlusion buffer. Check sparse areas
+where middle sites can outnumber eligible horizon sites.
+
+The canopy core adds an opaque depth-writing draw on horizon tiles. It shares the grid mesh, record texture,
+tree atlas and orientation with the alpha-tested layer. For each horizontal
+view it draws a coplanar inner rectangle using the same colour without
+discard. The normal layer still supplies edges and holes. Empty records,
+nonhorizontal views, near-page distances and fading cards have no core.
+The goal is hardware depth rejection of covered fragments. This still submits
+all tiles and adds a draw per populated horizon tile.
+
+After rebaking stands, run `python3 Tools/karelia/canopy_core.py`. It finds
+a maximum-area solid rectangle within a central window per view across six
+modelled alpha mip levels. The safety margin accounts for quantization, but
+the offline box filter is an approximation of device-generated mipmaps.
+`make karelia-check` verifies the checked-in Metal table against the atlas.
+
+Each occupied site uses two adjacent RGBA8 linear texels in a 128-pixel-wide
+texture. StandPosition stores unsigned tile-local X/Z in 1/64 m units, low
+byte first. StandShape stores elevation in 1/32 m units biased by 512 m,
+then width and height in 1/128 units. Height zero marks row padding.
+Each quad encodes its record column and row in the integer parts of UV0
+and its corner in the fractional parts. The geometry modifier reconstructs
+the root relative to the tile entity, scale and view-facing quad. Meshes
+are shared in eight-row buckets. The shader rejects excess rows before
+reading the texture.
+
+When changing the channel order regenerate Sources/Shared/StandRecords.h
+with `MetalHeader.render([StandPosition.metalRecord, StandShape.metalRecord])`.
+For a visual comparison, start each mode at the same map location, select
+«К деревьям» and zoom out five times. Wait for the full tile set before
+comparing coverage. Record bytes exclude reusable geometry, texture
+allocation overhead and transient CPU data.

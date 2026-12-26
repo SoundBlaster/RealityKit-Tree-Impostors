@@ -29,6 +29,7 @@ enum KareliaSceneryWork {
 enum KareliaSceneryBatch {
     case details(KareliaDetailBatch)
     case tiles([KareliaForestTile: [simd_float4x4]])
+    case grid([KareliaForestTile: [SIMD4<UInt8>]])
     case shadow(CGImage)
 }
 
@@ -62,7 +63,23 @@ struct KareliaTreeBatch {
 
     init(plan: KareliaForestPlan, cover: KareliaLandcover, density: KareliaCanopyDensity?, field: KareliaHeightField) {
         trees = plan.trees(in: cover, density: density)
-        transforms = Self.matrices(trees, field: field)
+        let matrices = Self.matrices(trees, field: field)
+        // Approximate front-to-back for every heading, once per page on the forest worker.
+        // Keep source order inside each 32 m ring and leave tree identities untouched.
+        if let center = plan.localCenter, !matrices.isEmpty {
+            let origin = center / 100
+            var rings = [[simd_float4x4]]()
+            for (index, matrix) in matrices.enumerated() {
+                if index.isMultiple(of: 256), Task.isCancelled { break }
+                let p = matrix.columns.3
+                let ring = Int(simd_distance(SIMD2(p.x, p.z), origin) / 0.32)
+                while rings.count <= ring { rings.append([]) }
+                rings[ring].append(matrix)
+            }
+            transforms = Task.isCancelled ? [] : rings.flatMap { $0 }
+        } else {
+            transforms = matrices
+        }
         firBuckets = plan.localLOD && !Task.isCancelled ? Dictionary(grouping: transforms) { matrix in
             let root = matrix.columns.3
             return Self.firBucket([root.x, root.y, root.z])
@@ -202,4 +219,18 @@ func makeKareliaFirMesh(height: Float) throws -> MeshResource {
     descriptor.textureCoordinates = .init(uv)
     descriptor.primitives = .triangles(indices)
     return try MeshResource.generate(from: [descriptor])
+}
+
+struct ForestGridRecord {
+    let x, z, elevation: UInt16
+    let width, height: UInt8
+
+    init(tree: KareliaForestPlan.Tree, origin: SIMD2<Float>, elevation meters: Float) {
+        let local = (tree.position - origin) * 64
+        x = UInt16(clamping: Int(local.x.rounded()))
+        z = UInt16(clamping: Int(local.y.rounded()))
+        elevation = UInt16(clamping: Int(((meters + 512) * 32).rounded()))
+        width = UInt8(clamping: Int((tree.widthScale * 128).rounded()))
+        height = UInt8(clamping: Int((tree.heightScale * 128).rounded()))
+    }
 }

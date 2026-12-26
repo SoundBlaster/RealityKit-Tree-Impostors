@@ -360,16 +360,16 @@ void kareliaMeshFirSurface(realitykit::surface_parameters params) {
     params.surface().set_opacity(1);
 }
 
-// One quad, one atlas sample. Instance transforms have translation and axis
-// scale only. Recover the eye vector from the geometry modifier's model-to-view matrix.
-[[visible]]
-void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
+#include "CanopyCore.h"
+
+inline void distantStand(realitykit::geometry_parameters params, float3 localRoot,
+                         float3 scale, float2 uv, bool crop, int canopyRole = -1, bool core = false) {
     using namespace impostor;
     float4x4 mv = params.uniforms().model_to_view();
     float3x3 rotation(normalize(mv[0].xyz), normalize(mv[1].xyz), normalize(mv[2].xyz));
-    float3 towardEye = transpose(rotation) * (-mv[3].xyz);
+    float3 towardEye = transpose(rotation) * (-mv[3].xyz) - localRoot;
     float4x4 mw = params.uniforms().model_to_world();
-    float3 base = mw[3].xyz;
+    float3 base = mw[3].xyz + localRoot;
     float4 lod = params.uniforms().custom_parameter(); // atlas scale, reach, resident near-page centre XZ
     float d = length(towardEye), noise = stemNoise(base.xz);
     // The near page spans 680 m either side of its snapped centre. Retain
@@ -377,14 +377,31 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
     bool hasNearPage = all(abs(base.xz - lod.zw) <= float2(6.80));
     float nearCoverage = hasNearPage ? nearFirCoverage(towardEye, noise) : 0.0;
     float farCoverage = 1.0 - smoothstep(lod.y * (0.75 + 0.15 * noise), lod.y, d);
-    if (nearCoverage >= 1.0 || farCoverage <= 0.0) {
+    if (canopyRole >= 0) {
+        // Stagger the handoff per world site. Preserve the top of each occupied cell.
+        float t = smoothstep(6.8 + noise * 2.0, 12.0 + noise * 2.0, d);
+        if (lod.y <= 22.0 || canopyRole == 0) farCoverage *= 1.0 - t;
+        else if (canopyRole == 2) scale.xz *= 1.0 + 0.22 * t;
+    }
+    // Never fill holes left by the screen-door transition. The core child
+    // does not track near-page changes, so exclude the entire near range.
+    if (nearCoverage >= 1.0 || farCoverage <= 0.0 ||
+        (core && (farCoverage < 1.0 || length(firDensityOffset(towardEye)) < 5.41))) {
         params.geometry().set_world_position_offset(base - params.geometry().world_position());
         return;
     }
-    float3 scale = float3(length(mw[0].xyz), length(mw[1].xyz), length(mw[2].xyz));
     float3 dir = normalize(kareliaFirFacingVector(towardEye / scale));
     int2 tile = int2(floor(taigaAtlas(dir) * float(grid)));
-    float2 uv = params.geometry().uv0();
+    // Horizontal frames leave most of the card empty above and below the stand.
+    // Crop geometry and UV together, retaining a border for filtered alpha.
+    if (core) {
+        int2 cell = clamp(tile, int2(0), int2(7));
+        float4 rect = float4(canopyBounds[int(taigaSpecies(base.xz))][cell.y * 8 + cell.x]);
+        uv = mix(rect.xy, rect.zw, uv) / 128.0;
+    } else if (crop && (any(tile == 0) || any(tile == grid - 1))) {
+        float2 extent = lod.y > 22.0 ? float2(0.92, 0.36) : float2(0.84, 0.50);
+        uv = 0.5 + (uv - 0.5) * extent;
+    }
     // The group atlas is centered 0.42 source-frame heights above its root.
     float span = lod.y > 22.0 ? 3.9 : 2.3;
     float2 offset = (uv - 0.5) * span;
@@ -691,3 +708,63 @@ void treeImpostorFocusedDepthSurface(realitykit::surface_parameters params) { sh
 
 [[visible]]
 void treeImpostorFocusedDepthFastSurface(realitykit::surface_parameters params) { shadeTree(params, 1, 2); }
+
+[[visible]]
+void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
+    float4x4 mw = params.uniforms().model_to_world();
+    float3 scale = float3(length(mw[0].xyz), length(mw[1].xyz), length(mw[2].xyz));
+    distantStand(params, float3(0), scale, params.geometry().uv0(), false);
+}
+
+#include "StandRecords.h"
+
+inline void gridStand(realitykit::geometry_parameters params, bool canopy, bool core = false) {
+    float2 slot = params.geometry().uv0();
+    uint2 index = uint2(slot) * uint2(2, 1);
+    auto records = params.textures().custom();
+    if (index.y >= records.get_height()) {
+        params.geometry().set_model_position_offset(-params.geometry().model_position());
+        return;
+    }
+    auto shape = grid::decodeStandShape(float4(records.read(index + uint2(1, 0))));
+    if (shape.height == 0) {
+        params.geometry().set_model_position_offset(-params.geometry().model_position());
+        return;
+    }
+    auto point = grid::decodeStandPosition(float4(records.read(index)));
+    float3 root = float3(float(point.xLow + 256 * point.xHigh) / 64.0,
+                         float(shape.low + 256 * shape.high) / 32.0 - 512.0,
+                         float(point.zLow + 256 * point.zHigh) / 64.0);
+    float3 scale = float3(shape.width, shape.height, shape.width) / 128.0;
+    int role = -1;
+    if (canopy) {
+        role = 0;
+        if (params.uniforms().custom_parameter().y > 22.0) {
+            role = int(shape.width) & 3;
+            scale.xz = float2(max(1, int(shape.width) & 252) / 128.0);
+        }
+    }
+    distantStand(params, root / 100.0, scale, fract(slot) * 4.0, true, role, core);
+}
+
+[[visible]]
+void kareliaGridFirGeometry(realitykit::geometry_parameters params) {
+    gridStand(params, false);
+}
+
+[[visible]]
+void kareliaCanopyGeometry(realitykit::geometry_parameters params) {
+    gridStand(params, true);
+}
+
+[[visible]]
+void kareliaCoreGeometry(realitykit::geometry_parameters params) {
+    gridStand(params, true, true);
+}
+
+[[visible]]
+void kareliaCoreSurface(realitykit::surface_parameters params) {
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear,
+                             mip_filter::linear, lod_clamp(0.0f, 5.0f));
+    params.surface().set_emissive_color(params.textures().base_color().sample(linear, params.geometry().uv0()).rgb);
+}

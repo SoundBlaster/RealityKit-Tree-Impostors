@@ -8,6 +8,10 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     GENERATE_INFOPLIST_FILE: YES
+packages:
+  GridContract:
+    url: https://github.com/SoundBlaster/GridContract.git
+    revision: c45cd17770180c78bd59e497733546800f171453
 targets:
   TreeImpostorMac:
     type: application
@@ -73,6 +77,11 @@ targets:
           - UIInterfaceOrientationLandscapeRight
           - UIInterfaceOrientationPortrait
   KareliaMac:
+    dependencies:
+      - package: GridContract
+        product: GridRealityKit
+      - package: GridContract
+        product: GridContracts
     type: application
     platform: macOS
     sources:
@@ -95,6 +104,11 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.realitykitimpostors.karelia.mac
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.education
   KareliaIOS:
+    dependencies:
+      - package: GridContract
+        product: GridRealityKit
+      - package: GridContract
+        product: GridContracts
     type: application
     platform: iOS
     sources:
