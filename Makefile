@@ -19,4 +19,4 @@ karelia-check:
 	test -n "$(KARELIA_CHECK_BIN)"
 	swiftc Sources/Shared/KareliaGeometry.swift Sources/Shared/KareliaRoadMap.swift Sources/KareliaApp/KareliaFlightCamera.swift Sources/KareliaApp/KareliaSceneryPreparation.swift Tools/KareliaGeometryChecks.swift -o "$(KARELIA_CHECK_BIN)"
 	"$(KARELIA_CHECK_BIN)"
-	cd Tools/karelia && PYTHONDONTWRITEBYTECODE=1 $(KARELIA_PYTHON) -m unittest -v test_canopy test_landcover test_lake test_relief test_waterline test_transport
+	cd Tools/karelia && PYTHONDONTWRITEBYTECODE=1 $(KARELIA_PYTHON) -m unittest -v test_canopy_core test_canopy test_landcover test_lake test_relief test_waterline test_transport

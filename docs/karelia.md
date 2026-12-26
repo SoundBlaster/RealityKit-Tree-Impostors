@@ -490,6 +490,21 @@ jitter. Dense representatives widen by up to 22% and use the existing
 grid vertices. It does not build an occlusion buffer. Check sparse areas
 where middle sites can outnumber eligible horizon sites.
 
+Add `-KareliaCanopyCore` alongside both flags for an experimental opaque
+depth-writing draw on horizon tiles. It shares the grid mesh, record texture,
+tree atlas and orientation with the alpha-tested layer. For each horizontal
+view it draws a coplanar inner rectangle using the same colour without
+discard. The normal layer still supplies edges and holes. Empty records,
+nonhorizontal views, near-page distances and fading cards have no core.
+The goal is hardware depth rejection of covered fragments. This still submits
+all tiles and adds a draw per populated horizon tile.
+
+After rebaking stands, run `python3 Tools/karelia/canopy_core.py`. It finds
+a maximum-area solid rectangle within a central window per view across six
+modelled alpha mip levels. The safety margin accounts for quantization, but
+the offline box filter is an approximation of device-generated mipmaps.
+`make karelia-check` verifies the checked-in Metal table against the atlas.
+
 Each occupied site uses two adjacent RGBA8 linear texels in a 128-pixel-wide
 texture. StandPosition stores unsigned tile-local X/Z in 1/64 m units, low
 byte first. StandShape stores elevation in 1/32 m units biased by 512 m,

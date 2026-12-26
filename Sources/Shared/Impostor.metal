@@ -360,8 +360,10 @@ void kareliaMeshFirSurface(realitykit::surface_parameters params) {
     params.surface().set_opacity(1);
 }
 
+#include "CanopyCore.h"
+
 inline void distantStand(realitykit::geometry_parameters params, float3 localRoot,
-                         float3 scale, float2 uv, bool crop, int canopyRole = -1) {
+                         float3 scale, float2 uv, bool crop, int canopyRole = -1, bool core = false) {
     using namespace impostor;
     float4x4 mv = params.uniforms().model_to_view();
     float3x3 rotation(normalize(mv[0].xyz), normalize(mv[1].xyz), normalize(mv[2].xyz));
@@ -381,7 +383,10 @@ inline void distantStand(realitykit::geometry_parameters params, float3 localRoo
         if (lod.y <= 22.0 || canopyRole == 0) farCoverage *= 1.0 - t;
         else if (canopyRole == 2) scale.xz *= 1.0 + 0.22 * t;
     }
-    if (nearCoverage >= 1.0 || farCoverage <= 0.0) {
+    // Never fill holes left by the screen-door transition. The core child
+    // does not track near-page changes, so exclude the entire near range.
+    if (nearCoverage >= 1.0 || farCoverage <= 0.0 ||
+        (core && (farCoverage < 1.0 || length(firDensityOffset(towardEye)) < 5.41))) {
         params.geometry().set_world_position_offset(base - params.geometry().world_position());
         return;
     }
@@ -389,7 +394,11 @@ inline void distantStand(realitykit::geometry_parameters params, float3 localRoo
     int2 tile = int2(floor(taigaAtlas(dir) * float(grid)));
     // Horizontal frames leave most of the card empty above and below the stand.
     // Crop geometry and UV together, retaining a border for filtered alpha.
-    if (crop && (any(tile == 0) || any(tile == grid - 1))) {
+    if (core) {
+        int2 cell = clamp(tile, int2(0), int2(7));
+        float4 rect = float4(canopyBounds[int(taigaSpecies(base.xz))][cell.y * 8 + cell.x]);
+        uv = mix(rect.xy, rect.zw, uv) / 128.0;
+    } else if (crop && (any(tile == 0) || any(tile == grid - 1))) {
         float2 extent = lod.y > 22.0 ? float2(0.92, 0.36) : float2(0.84, 0.50);
         uv = 0.5 + (uv - 0.5) * extent;
     }
@@ -709,7 +718,7 @@ void kareliaDistantFirGeometry(realitykit::geometry_parameters params) {
 
 #include "StandRecords.h"
 
-inline void gridStand(realitykit::geometry_parameters params, bool canopy) {
+inline void gridStand(realitykit::geometry_parameters params, bool canopy, bool core = false) {
     float2 slot = params.geometry().uv0();
     uint2 index = uint2(slot) * uint2(2, 1);
     auto records = params.textures().custom();
@@ -735,7 +744,7 @@ inline void gridStand(realitykit::geometry_parameters params, bool canopy) {
             scale.xz = float2(max(1, int(shape.width) & 252) / 128.0);
         }
     }
-    distantStand(params, root / 100.0, scale, fract(slot) * 4.0, true, role);
+    distantStand(params, root / 100.0, scale, fract(slot) * 4.0, true, role, core);
 }
 
 [[visible]]
@@ -746,4 +755,16 @@ void kareliaGridFirGeometry(realitykit::geometry_parameters params) {
 [[visible]]
 void kareliaCanopyGeometry(realitykit::geometry_parameters params) {
     gridStand(params, true);
+}
+
+[[visible]]
+void kareliaCoreGeometry(realitykit::geometry_parameters params) {
+    gridStand(params, true, true);
+}
+
+[[visible]]
+void kareliaCoreSurface(realitykit::surface_parameters params) {
+    constexpr sampler linear(coord::normalized, address::clamp_to_edge, filter::linear,
+                             mip_filter::linear, lod_clamp(0.0f, 5.0f));
+    params.surface().set_emissive_color(params.textures().base_color().sample(linear, params.geometry().uv0()).rgb);
 }

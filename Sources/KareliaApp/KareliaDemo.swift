@@ -125,6 +125,7 @@ private final class KareliaController: ObservableObject {
         return [1, 2, 4, 8].contains(count) ? count : 2
     }()
     private var gridMeshes = [Int: MeshResource]()
+    private var coreMaterial: CustomMaterial?
     private var distantModels = [KareliaForestTile.Level: ModelComponent]()
     // In scene units, safely outside the 100 km map. A distant tile with this
     // uniform keeps its crowns visible while its detailed neighbours stream in.
@@ -483,6 +484,18 @@ private final class KareliaController: ObservableObject {
             let stand = try TextureResource.load(contentsOf: asset(name, "png", subdirectory: "Karelia"),
                                                  options: .init(semantic: .color, mipmapsMode: .allocateAndGenerateAll))
             far.baseColor = .init(tint: .white, texture: .init(stand))
+            if gridForest && canopyLOD && level == .horizon &&
+                ProcessInfo.processInfo.arguments.contains("-KareliaCanopyCore") {
+                var core = try CustomMaterial(surfaceShader: .init(named: "kareliaCoreSurface", in: library),
+                                              geometryModifier: .init(named: "kareliaCoreGeometry", in: library),
+                                              lightingModel: .unlit)
+                core.blending = .opaque
+                core.writesDepth = true
+                core.faceCulling = .none
+                core.baseColor = far.baseColor
+                core.custom.value = [atlasScale, level.reach / 100, Self.noLocalPage, Self.noLocalPage]
+                coreMaterial = core
+            }
             far.custom.value = [atlasScale, level.reach / 100, Self.noLocalPage, Self.noLocalPage]
             distantModels[level] = ModelComponent(mesh: quadMesh, materials: [far])
         }
@@ -1174,6 +1187,10 @@ private final class KareliaController: ObservableObject {
                 model.mesh = try gridMesh(rows: rows)
                 let entity = ModelEntity()
                 entity.model = model
+                if tile.level == .horizon, var core = coreMaterial {
+                    core.custom.texture = .init(texture)
+                    entity.addChild(ModelEntity(mesh: model.mesh, materials: [core]))
+                }
                 entity.position = SIMD3(Float(tile.x), 0, Float(tile.z)) * (Float(KareliaForestTile.side) / 100)
                 replacement = entity
             }
