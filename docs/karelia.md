@@ -456,6 +456,7 @@ with Three.js, Playwright and Chrome. From the repository root run
 ```sh
 node Tools/karelia/bake_taiga.mjs "$TREEGEN_LAB" "$SCRATCH"
 python3 Tools/karelia/pack_taiga.py "$SCRATCH" Resources/Karelia
+python3 Tools/karelia/bake_stands.py
 ```
 
 The packer uses Pillow, NumPy and Apple's usdcat. It normalizes each mesh to

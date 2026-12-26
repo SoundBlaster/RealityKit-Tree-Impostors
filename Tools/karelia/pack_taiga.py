@@ -88,7 +88,9 @@ def main():
         canopy.paste(frame, (i * 1024, 0))
         pack_mesh(work / "review" / (key + "-mobile.glb"), out / ("taiga-" + key), work)
     canopy.save(out / "taiga-canopy.png")
-    manifest = json.loads((out.parent / "KareliaTree/manifest.json").read_text())
+    manifest = json.loads((work / "taiga-views.json").read_text())
+    views = [{key: frame[key] for key in ("row", "col", "direction", "rootUV")} for frame in manifest["frames"]]
+    (out / "taiga-views.json").write_text(json.dumps(views, indent=2) + "\n")
     manifest["tileSize"] = 128
     alpha = np.asarray(canopy.getchannel("A"))
     for frame in manifest["frames"]:

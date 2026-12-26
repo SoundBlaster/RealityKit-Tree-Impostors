@@ -10,8 +10,8 @@ from PIL import Image
 
 def bake(resources):
     source = Image.open(resources / "taiga-canopy.png").convert("RGBA")
-    manifest = json.loads((resources.parent / "KareliaTree/manifest.json").read_text())
-    tile = source.height // manifest["grid"]
+    frames = json.loads((resources / "taiga-views.json").read_text())
+    tile = source.height // 8
     for level, count, radius, span in (("middle", 6, .49, 2.3), ("horizon", 27, 1.28, 3.9)):
         atlas = Image.new("RGBA", source.size)
         for variant in range(3):
@@ -22,7 +22,7 @@ def bake(resources):
                 r = radius * math.sqrt(i / (count - 1))
                 stems.append((np.array([r * math.cos(angle), -.42, r * math.sin(angle)]),
                               rng.uniform(.68, 1.06), rng.choices(range(3), [48, 36, 16])[0]))
-            for frame in manifest["frames"]:
+            for frame in frames:
                 dx, dy, dz = frame["direction"]
                 view = np.array([dx, dz, -dy])
                 right = np.cross([0, 1, 0], view)

@@ -22,6 +22,16 @@ try {
     });
     await page.goto('http://plants.local');
     const manifest = JSON.parse(readFileSync('Resources/KareliaTree/manifest.json'));
+    // Concentric square rings, from the horizon towards the zenith.
+    for (const frame of manifest.frames) {
+        const a = frame.col - 3.5, b = frame.row - 3.5;
+        const ring = 3.5 - Math.max(Math.abs(a), Math.abs(b));
+        const elevation = [0, 20, 50, 80][ring] * Math.PI / 180;
+        const horizontal = Math.cos(elevation) / Math.hypot(a + b, a - b);
+        frame.direction = [(a + b) * horizontal, (a - b) * horizontal, Math.sin(elevation)];
+        frame.rootUV = [0.5, 0.5 - manifest.centerHeight / manifest.orthoScale * Math.cos(elevation)];
+    }
+    writeFileSync(resolve(work, 'taiga-views.json'), JSON.stringify(manifest));
     const plants = [['pine','Scots Pine',317], ['spruce','Norway Spruce',318], ['birch','Downy Birch',319],
                     ['heather','Common Heather',320], ['dwarf-birch','Dwarf Birch',321]];
     for (const [key,species,seed] of plants) {
